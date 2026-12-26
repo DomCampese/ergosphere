@@ -387,8 +387,7 @@ void main(){ vec2 d=uv-.5; float q=dot(d,d); vec2 k=d*q*.004, e=1./vec2(textureS
   c+=vec3(T(uv-k).r-c0.r,0,T(uv+k).b-c0.b);
   c=clamp(c+(c-(n1+n2+n3+n4)*.25)*.75,lo*.86,hi*1.10);
   c+=textureLod(tB,uv,0.).rgb*uBloom;
-  /* the fall: light streaks outward with the tide, and colour survives the exposure change */
-  if(uTide>.001){ vec3 z=vec3(0); float w=0., j=fract(52.9829*fract(dot(gl_FragCoord.xy,vec2(.06711,.00584)))); for(int i=0;i<14;i++){ float t=(float(i)+j)/14., g=1.-t*.75; z+=g*min(textureLod(tC,.5+d*(1.-uTide*t*.42*q*2.),0.).rgb,vec3(24.)); w+=g; } c=mix(c,z/w,min(q*3.*uTide,.75)); }
+  /* the fall: colour survives the exposure change (trails and the last collapse are in PLUNGE_FS) */
   float lum=0.; for(int y=0;y<3;y++)for(int x=0;x<3;x++) lum+=dot(textureLod(tE,vec2(x,y)*.4+.1,0.).rgb,vec3(.3,.5,.2))/9.;
   c*=mix(1.,min(1.15,.17/(lum+.04)),uAuto);
   if(uFall>.001){ float y=dot(c,vec3(.25,.6,.15)); c=max(mix(vec3(y),c,1.+.8*uFall),0.)*vec3(1.08,.97,1.)*(1.+.5*uFall+1.5*uTide); }
@@ -425,3 +424,25 @@ void main(){ vec3 x=vec3(aS.x,0,aS.y),p=vec3(aS.z,0,aS.w),dx,dp; float r,dt,f; v
   gl_Position=vec4(aS.xy/24.,0,1); if(abs(aS.x)>30.) gl_Position=vec4(9,9,9,1); gl_PointSize=uPt; }`;
 const SPLAT_FS = HEAD + `in vec2 v; out vec4 o; uniform float uMass;
 void main(){ vec2 q=gl_PointCoord*2.-1.; float m=exp(-dot(q,q)*2.6)*uMass; o=vec4(m,v*m,dot(v,v)*m); }`;
+
+/* Inside the horizon. Two nested zoom blurs of 12 taps make 144 samples per trail, so trails are
+   continuous. The last pass folds the whole view into a ring that closes to a point. */
+const PLUNGE_FS = HEAD + `in vec2 uv; out vec4 o; uniform sampler2D tC; uniform float uLen,uTwist,uAsp,uSoft,uR,uLast; uniform int uStage;
+vec3 S(vec2 p){ return min(max(textureLod(tC,p,0.).rgb,0.),vec3(30.)); }
+vec3 soft(vec2 p){ vec2 e=uSoft/vec2(textureSize(tC,0)); return S(p)*.25+(S(p+vec2(e.x,0))+S(p-vec2(e.x,0))+S(p+vec2(0,e.y))+S(p-vec2(0,e.y)))*.125+(S(p+e)+S(p-e)+S(p+vec2(e.x,-e.y))+S(p-vec2(e.x,-e.y)))*.0625; }
+void main(){
+  vec2 a=vec2(uAsp,1), d=(uv-.5)*a; float r=length(d);
+  if(uStage<2){ vec3 z=vec3(0); float w=0.;
+    for(int i=0;i<12;i++){ float t=(float(i)+.5)/12., k=exp(-uLen*t), g=uStage==1?pow(1.-t,1.4)+.04:1., h=uTwist*uLen*t, c=cos(h), s=sin(h);
+      vec2 q=.5+mat2(c,s,-s,c)*d*k/a, b=step(abs(q-.5),vec2(.5)); g*=b.x*b.y+1e-4; vec3 v=soft(q); z+=g*v*v; w+=g; }
+    o=vec4(sqrt(z/w),1); return; }
+  /* fold: everything outside, squeezed inside radius uR */
+  vec2 dir=d/max(r,1e-4); float x=r/uR, m=min(.5*uAsp/max(abs(dir.x),1e-4),.5/max(abs(dir.y),1e-4))*.985, f=mix(r,m*min(x,1.),smoothstep(1.25,.80,uR));
+  vec3 c=S(.5+dir*min(f,m*1.02)/a)*(1.-smoothstep(.93,1.02,x));
+  if(uR<1.2){ /* the rim takes its colour from the view in the same direction */
+    vec3 e=vec3(0); for(int i=0;i<10;i++){ float t=(float(i)+.5)/10.; e+=S(.5+dir*m*mix(.35,1.,t)/a); } e/=10.;
+    e=mix(e,vec3(.62,.78,1.)*dot(e,vec3(.34)),.15); e=e*e*7.+e*1.5+vec3(.035,.045,.07);
+    float tk=mix(.0050,.0026,uLast), y=(r-uR)/tk, on=smoothstep(1.2,.62,uR), gain=min(1.6+.5/max(uR,.03),13.);
+    c+=e*gain*on*(exp(-y*y)*4.+.22*exp(-abs(y)*.30)+.05*exp(-abs(uR-r)*9.)); }
+  float die=1.-smoothstep(.90,.985,uLast);
+  o=vec4(c*die,1); }`;

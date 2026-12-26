@@ -230,16 +230,16 @@ function stepTour(dt){ const T=tour, s=SHOTS[T.i], after=SHOTS[T.i+1]; T.t+=dt;
 const say = (t,ms=5200) => { const e=$('say'); e.textContent=t; e.classList.add('on'); clearTimeout(say.t); say.t=setTimeout(()=>e.classList.remove('on'),ms); };
 function orbitPos(){ const c=Math.cos(S.el); return [S.dist*c*Math.cos(S.az),S.dist*Math.sin(S.el),S.dist*c*Math.sin(S.az)]; }
 function startFall(){
-  closeSheets(); if (fall||busy) return; if (merge) endMerge(); endWorld(); setScope(false); S.scope=0; S.intro=99; const el=Math.abs(S.el); if (el<.13) S.el=(S.el<0?-1:1)*.13;
+  built(plungeP); closeSheets(); if (fall||busy) return; if (merge) endMerge(); endWorld(); setScope(false); S.scope=0; S.intro=99; const el=Math.abs(S.el); if (el<.13) S.el=(S.el<0?-1:1)*.13;
   const x=orbitPos(), {f,l}=metric(x), q=Math.sqrt(f)/(1+Math.sqrt(f));
   fall={x,p:l.map(c=>-q*c),t:0,tau:0,stage:0,r:metric(x).r,yaw:0,look:0,mine:true,beat:0,last:0}; S.yaw=S.pitch=0;
   document.body.classList.add('falling'); document.body.classList.remove('idle'); $('hTl').textContent='Elapsed, your clock';
   say('You let go. No engine, only gravity. Drag to look around.');
 }
 function stepFall(dt){
-  const F=fall; if (F.last>0){ document.body.classList.add('last'); F.last+=dt/1.9; S.fade=1; if (F.last>=1) finish(); return; } // the final collapse
+  const F=fall; if (F.last>0){ document.body.classList.add('last'); F.last+=dt/3.2; S.fade=1; if (F.last>=1) finish(); return; } // the final collapse
   const a=horizon(A), end=Math.max(1-Math.sqrt(1-A*A)+.04,.42), r0=metric(F.x).r; F.t+=dt;
-  let d=.150*ease(clamp(F.t/3.5,0,1))*Math.pow(r0,1.5)/1.414*dt*(1-.5*ease(clamp((a*1.15-r0)/.35,0,1))); const n=Math.ceil(d/(.03*r0))+1; d/=n; F.tau+=d*n;
+  let d=.150*ease(clamp(F.t/3.5,0,1))*Math.pow(r0,1.5)/1.414*dt*(1-.64*ease(clamp((a*1.15-r0)/.35,0,1))); const n=Math.ceil(d/(.03*r0))+1; d/=n; F.tau+=d*n;
   for (let i=0;i<n;i++){ const k=deriv(F.x,F.p,-1), m=deriv(F.x.map((c,j)=>c+.5*d*k.dx[j]),F.p.map((c,j)=>c+.5*d*k.dp[j]),-1);
     F.x=F.x.map((c,j)=>c+d*m.dx[j]); F.p=F.p.map((c,j)=>c+d*m.dp[j]); }
   const r=F.r=metric(F.x).r;
@@ -254,10 +254,21 @@ function stepFall(dt){
   S.fade=1;
   if (!isFinite(r)||F.t>60) finish(); else if (r<=end){ F.last=1e-3; $('say').classList.remove('on'); }
 }
-function finish(){ const sec=fall.tau*4.925e-6*1e7; fall.over=true; $('say').classList.remove('on');
+function finish(){ plT.forEach(drop); plT=[]; const sec=fall.tau*4.925e-6*1e7; fall.over=true; $('say').classList.remove('on');
   $('endT').textContent=`Around a black hole of 10 million Suns, that fall would last ${sec<120?Math.round(sec)+' seconds':(sec/60).toFixed(0)+' minutes'} on your own watch. Someone far away would never see you cross.`;
   $('end').hidden=false; $('back').focus(); }
 function reset(){ fall=null; setErgo(false); S.fade=0; S.dist=58; S.el=.5; S.tDist=HOME.dist; S.intro=0; S.touched=-99; $('end').hidden=true; document.body.classList.remove('falling','last'); $('hTl').textContent='Your clock'; still=0; }
+
+/* light trails and the final collapse, drawn between the ray tracer and the grade */
+const plungeP=(()=>{ let p; return ()=>p||(p=prog(FULL_VS,PLUNGE_FS)); })(); let plT=[];
+function plunge(src){
+  const F=fall, a=horizon(A), k=clamp((a*1.25-F.r)/(a*1.25-.5),0,1); if (k<=0||!built(plungeP)) return src;
+  if (!plT[0]||plT[0].w!==src.w||plT[0].h!==src.h){ plT.forEach(drop); plT=[tex(src.w,src.h),tex(src.w,src.h),tex(src.w,src.h)]; }
+  const len=(calm?.12:.16+.95*k*k+.25*F.last)*ease(clamp(k*4,0,1)), R=F.last>0?.78*(1-Math.pow(clamp(F.last/.86,0,1),1.7))+.006:k>.6?mix(1.25,.78,ease((k-.6)/.4)):2;
+  const p=plungeP().use(); p.set({tC:0,uAsp:cv.width/cv.height,uTwist:-.30*A,uSoft:.6+.6*k,uR:R*Math.min(1,cv.width/cv.height*1.15),uLast:F.last});
+  let s=src; [[0,len/11],[1,len],[2,0]].forEach(([g,l],i)=>{ to(plT[i]); bind(0,s.t); p.set({uStage:g,uLen:l}); tri(); s=plT[i]; });
+  return s;
+}
 
 /* ---------- frame ---------- */
 function camera(){
@@ -267,7 +278,7 @@ function camera(){
   else { x=fall.x; F=unit(x.map(c=>-c)); const w=ease(clamp(fall.t/4,0,1)), {f,l}=metric(x), pt=-1, L=dot3(l,fall.p)-pt;
     const up=[...fall.p.map((c,i)=>c-f*L*l[i]),f*L-pt]; const s=f<.98?1/Math.sqrt(1-f):0;
     u=up.map((c,i)=>c*w+(i===3?s*(1-w):0)); if (w>=1) u=up; ty=mix(ty,Math.max(.85,asp<1?.62/asp:.85),ease(clamp(fall.t/14,0,1))); roll*=1-.7*w;
-    ty=mix(ty,asp>1?1.2:1.75,ease(clamp((3.4-fall.r)/2.1,0,1)))*Math.exp(3.6*fall.last*fall.last);
+    ty=mix(ty,asp>1?1.2:1.75,ease(clamp((3.4-fall.r)/2.1,0,1)))*(1+.35*ease(fall.last));
     if (!calm){ const q=.006*clamp(1.6/fall.r-.4,0,2.2); roll+=q*(Math.sin(clock*13.1)+Math.sin(clock*21.7)); } }
   if (world){ // the planet's own level frame; the shader turns the view inside it
     const R0=unit(cross(F,[0,1,0])), U0=cross(R0,F), c=Math.cos(TILT), s=Math.sin(TILT), R1=R0.map((q,i)=>q*c+U0[i]*s), U1=U0.map((q,i)=>q*c-R0[i]*s), ce=Math.cos(.27), se=Math.sin(.27);
@@ -304,7 +315,7 @@ function blur(src,scope){
 function present(cu,cam){ const sc=S.scope>.001;
   to(null); bind(0,cu.t); bind(1,bloom[sc?Math.min(2,bloom.length-1):0].t); bind(2,bloom[bloom.length-1].t);
   P.fin.use().set({tC:0,tB:1,tE:2,uAuto:fall?ease(clamp(fall.t/5,0,1)):0,uBloom:sc||S.mode?.02:.055,uFade:S.fade,uTime:clock%10,
-    uFall:fall?ease(clamp((9-fall.r)/6,0,1)):0,uTide:fall?clamp(1.1/fall.r-.22,0,1.6)*(1+2*fall.last):0,uFlash:fall&&!calm?ease(clamp((fall.last-.6)/.38,0,1)):0,
+    uFall:fall?ease(clamp((9-fall.r)/6,0,1)):0,uTide:fall?clamp(1.1/fall.r-.22,0,1.6)*(1+.7*fall.last):0,uFlash:0,
     uScope:S.scope,uSig:1.3/(cam.r*2*cam.ty),uAsp:cv.width/cv.height}); tri(); }
 function render(){
   const cam=camera(), key=cam.x.map(c=>c.toFixed(3)).join()+S.yaw.toFixed(3)+S.pitch.toFixed(3);
@@ -313,9 +324,9 @@ function render(){
   to(rt[0]); trace(cam,W,Hh,frameN%16+1,frameN); tri();
   const cu=rt[1+frameN%2], hi=rt[1+(frameN+1)%2];
   bind(0,rt[0].t); bind(1,hi.t); to(cu); P.taa.use().set({tCur:0,tHist:1,uMix:frameN<3?1:merge?.5:world?.3:drift?.2:moving?.24:.14,uSoft:world?.12:drift?.22:moving||merge?.0:.35}); tri();
-  blur(cu,S.scope>.001);
+  const fx=fall?plunge(cu):cu; blur(fx,S.scope>.001);
   if (frameN%45===20){ const src=bloom[bloom.length-1], n=src.w*src.h, px4=new Float32Array(n*4); to(src); gl.readPixels(0,0,src.w,src.h,gl.RGBA,gl.FLOAT,px4); let t=0; for(let i=3;i<px4.length;i+=4) t+=px4[i]; lastSteps=t/n*256; }
-  present(cu,cam);
+  present(fx,cam);
   return cam;
 }
 
