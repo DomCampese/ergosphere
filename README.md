@@ -14,6 +14,7 @@ Drag to orbit, pinch or scroll to zoom, feed it a star, collide two, or fall in.
 - **Telescope view.** The same scene, blurred and coloured like an Event Horizon Telescope image.
 - **Stars as points.** Lensing changes their brightness and position, not their shape.
 - **4K stills.** The camera button renders 24 samples per pixel and saves a PNG.
+- **A wormhole.** Fly through an Ellis wormhole into another galaxy's sky, with every ray traced through the throat (`wormhole.js`). Allowed on paper, never observed.
 - **Post-processing.** HDR, temporal accumulation, bloom, ACES tone mapping and adaptive resolution.
 
 Plain WebGL2 and JavaScript: no libraries, no build step. Open `index.html` to run it.
