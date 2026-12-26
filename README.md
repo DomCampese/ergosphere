@@ -23,7 +23,7 @@ Plain WebGL2 and JavaScript: no libraries, no build step. Open `index.html` to r
 
 ## Photon Lab
 
-Open **↗ Photon Lab** for a separate Schwarzschild light-scattering experiment.
+Open **Photon Lab** for a separate Schwarzschild light-scattering experiment.
 Tune the impact parameter, compare capture / knife-edge / escape presets, launch
 an animated photon, download its trajectory, or share a reproducible experiment:
 https://domcampese.github.io/ergosphere/#photon=5.205

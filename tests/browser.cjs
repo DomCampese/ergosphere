@@ -3,8 +3,8 @@ const {chromium}=require('playwright');
 const assert=require('node:assert/strict');
 const artifacts=process.env.ERGO_ARTIFACTS||'test-results';require('node:fs').mkdirSync(artifacts,{recursive:true});
 (async()=>{
- const browser=await chromium.launch({executablePath:'/usr/bin/chromium',headless:true,args:['--no-sandbox','--use-angle=swiftshader','--enable-unsafe-swiftshader']});
- const page=await browser.newPage({viewport:{width:1440,height:1000},acceptDownloads:true});
+ const browser=await chromium.launch({executablePath:'/usr/bin/chromium',headless:true,args:['--no-sandbox','--disable-gpu','--enable-unsafe-swiftshader']});
+ const page=await browser.newPage({viewport:{width:1440,height:1000},acceptDownloads:true,reducedMotion:'reduce'});
  page.setDefaultTimeout(180000);
  const errors=[];page.on('pageerror',e=>errors.push(e.message));
  await page.addInitScript(()=>{window.ERGO_TEST=true;window.ERGO_PX=16000;});

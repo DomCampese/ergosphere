@@ -110,7 +110,7 @@ body.falling .hide,body.idle .fade{opacity:0;pointer-events:none}body.falling .h
 <body>
 <canvas id="c" tabindex="0" aria-label="Live view of a spinning black hole. Drag or use arrow keys to orbit, pinch or scroll to zoom."></canvas>
 <header class="ui hide fade"><h1>Ergosphere</h1><p>A spinning black hole. Every pixel is a ray of light, bent by gravity as you watch.</p></header>
-<button id="openLab" class="ui hide fade" aria-haspopup="dialog">↗ Photon Lab</button>
+<button id="openLab" class="ui hide fade" aria-haspopup="dialog">Photon Lab</button>
 <p id="say" role="status"></p>
 <section class="sheet" id="tune" hidden aria-label="Controls">
  <h2>Controls</h2>
@@ -181,7 +181,7 @@ body.falling .hide,body.idle .fade{opacity:0;pointer-events:none}body.falling .h
    <div><p class="lab-kicker">Bend light. Find the limit.</p><h3>A fraction closer.<br>No way back.</h3><p>Light can circle a black hole. Aim near the critical boundary and watch a single ray take the long way home.</p></div>
    <div class="lab-control"><label for="impact">Impact parameter <output id="impactValue" for="impact">5.205 M</output></label><input id="impact" type="range" min="2.8" max="10" step="0.001" value="5.205" aria-describedby="impactHint"><div class="lab-presets"><button data-impact aria-pressed="false">Capture</button><button data-impact aria-pressed="true">Knife edge</button><button data-impact aria-pressed="false">Escape</button></div></div>
    <dl class="lab-readings" aria-live="polite"><div><dt>Fate</dt><dd id="rayOutcome">—</dd></div><div><dt>Closest approach</dt><dd id="rayClosest">—</dd></div><div><dt>Deflection</dt><dd id="rayBend">—</dd></div><div><dt>Critical impact</dt><dd>5.196152 M</dd></div></dl>
-   <div class="lab-actions"><button id="launchRay">Launch photon ↗</button><button id="saveRay">Save trajectory</button><button id="shareRay">Share experiment</button></div>
+   <div class="lab-actions"><button id="launchRay">Launch photon</button><button id="saveRay">Save trajectory</button><button id="shareRay">Share experiment</button></div>
    <p id="labStatus" class="lab-status" role="status"></p>
    <p id="impactHint" class="lab-note">Impact parameter is the ray’s offset far from the hole. Below 3√3 M it is captured; just above, it can loop before escaping.</p>
    <p class="lab-note">A separate, non-spinning experiment: null geodesics integrated with RK4, in units G = c = M = 1. This is a coordinate diagram; animation speed is illustrative. The main scene uses a spinning Kerr black hole.</p>
