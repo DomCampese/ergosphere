@@ -95,10 +95,11 @@ void main(){
 const TRACE_FS = HEAD + GEO + HASH + `
 out vec4 o;
 uniform vec2 uRes,uTan,uJit; uniform vec3 uCam; uniform vec4 uE0,uE1,uE2,uE3;
-uniform float uRh,uRin,uRout,uTemp,uTime,uK,uFar,uPix,uFrame,uInside,uBeam,uDisk,uStream,uJet,uErgo,uMini,uOm,uGW,uRadio,uBall; uniform int uSteps,uMode;
+uniform float uRh,uRin,uRout,uTemp,uTime,uK,uFar,uPix,uFrame,uInside,uBeam,uDisk,uStream,uJet,uErgo,uMini,uOm,uGW,uRadio; uniform int uSteps,uMode;
 #ifdef BIN
 uniform vec2 uW[50];
 #endif
+uniform vec4 uStarC,uStarM; uniform vec2 uStarV; /* the star while it is still a star: centre and opacity, inverse tidal stretch, velocity */
 uniform sampler3D tNoise; uniform samplerCube tSky; uniform sampler2D tStream;
 const float PI=3.14159265;
 
@@ -168,12 +169,12 @@ void medium(vec3 x, vec3 p, float pt, float hd, out vec3 em, out float sig){
     vec4 s=textureLod(tStream,x.xz/48.+.5,0.);
     if(s.r>.002){
       /* s = mass, momentum, energy. Whatever motion is left after the average flow is gas colliding with gas: a shock. */
-      vec3 v=vec3(s.g,0,s.b)/s.r; float th=min(s.r,4.), core=smoothstep(.05,2.2,s.r), hs=.30+.010*rd+uBall*.5*sqrt(core), vy=x.y/hs;
-      float sh=smoothstep(.002,.035,max(s.a/s.r-dot(v,v),0.))*(1.-uBall);
+      vec3 v=vec3(s.g,0,s.b)/s.r; float th=min(s.r,4.), core=smoothstep(.05,2.2,s.r), hs=.22+.009*rd, vy=x.y/hs;
+      float sh=smoothstep(.004,.045,max(s.a/s.r-dot(v,v),0.));
       float den=s.r*(.35+.65*core)*exp(-vy*vy)*uStream, g=shift(x,v,p,pt), gb=mix(1.,g,uBeam);
       float lump=s.r/(s.r+.9), hot=14.+30./(rd+1.)+sh*14.; vec3 tint=mix(vec3(.10,.30,1.),vec3(1.,.94,.90),clamp(lump*lump*1.5+sh*.6-.12,0.,1.));
-      vec3 e=uMode==1?heat(g)*.6:planck(hot*gb)*tint*pow(gb,3.)*((.8+9./(rd+1.))*(.25+2.6*lump*lump*lump)*(1.+uBall)+sh*(2.+26./(rd+1.)));
-      float ss=min(den*(1.5+uBall*2.),9.); em+=e*ss; sig+=ss; }
+      vec3 e=uMode==1?heat(g)*.6:planck(hot*gb)*tint*pow(gb,3.)*((1.5+17./(rd+1.))*(.45+2.8*lump*lump*lump)+sh*(5.+60./(rd+1.)));
+      float ss=min(den*3.2,12.); em+=e*ss; sig+=ss; }
   }
 #ifdef BIN
   /* gas captured by each hole */
@@ -188,6 +189,28 @@ void medium(vec3 x, vec3 p, float pt, float hd, out vec3 em, out float sig){
 #endif
   if(sig>0.) em/=sig;
 }
+
+/* The star before it breaks up: a sphere carried and stretched by the tides, with granules, spots, limb darkening and a corona */
+#ifndef BIN
+#ifndef SEA
+void starBall(vec3 x, vec3 x1, vec3 p, float pt, inout vec3 col, float T, out vec4 surf, out float tS){
+  surf=vec4(0); tS=1.; vec3 a=x-uStarC.xyz, s=x1-x; float L=dot(s,s); if(dot(a,a)>L*2.+90.) return;
+  vec3 q=vec3(uStarM.x*a.x+uStarM.y*a.z,a.y/1.95,uStarM.z*a.x+uStarM.w*a.z), d=vec3(uStarM.x*s.x+uStarM.y*s.z,s.y/1.95,uStarM.z*s.x+uStarM.w*s.z);
+  float A=dot(d,d), B=dot(q,d), k=clamp(-B/A,0.,1.), D=length(q+d*k), h=B*B-A*(dot(q,q)-1.), g=min(shift(x+s*k,vec3(uStarV.x,0,uStarV.y),p,pt),2.);
+  vec3 tint=uMode==1?heat(g):vec3(.30,.56,1.); float gb=uMode==1?1.:pow(mix(1.,g,uBeam),2.);
+  float t=h>0.?(-B-sqrt(h))/A:-1.; bool hit=t>=0.&&t<=1.;
+  /* corona, with streamers */
+  vec3 e=normalize(q+d*k); float ray=textureLod(tNoise,vec3(e.xz*.55,e.y*.4+uTime*.0015),0.).g;
+  float far=max((hit?1.:D)-1.,0.); col+=T*uStarC.w*tint*gb*sqrt(L)*exp(-far*(5.2-3.6*ray))*(.10+.75*ray*ray);
+  if(!hit) return;
+  vec3 n=q+d*t; float mu=clamp(-dot(n,d)/sqrt(A),0.,1.);
+  float g1=textureLod(tNoise,n*vec3(.62,.62,.9)+vec3(0,uTime*.002,uTime*.004),0.).g, g2=textureLod(tNoise,n.zxy*vec3(1.9,1.9,2.6)-uTime*.003,0.).g, sp=textureLod(tNoise,n.yzx*.31+.4,0.).r;
+  float cell=g1*.5+g2*.5, heatc=smoothstep(.38,.80,cell), spot=smoothstep(.60,.70,sp);
+  vec3 c=uMode==1?heat(g)*(.4+.6*mu):mix(vec3(.015,.07,.42),vec3(.62,.84,1.),heatc*(1.-.75*spot))*(.20+1.25*heatc)*(.22+.78*pow(mu,.62))*1.75;
+  c+=tint*pow(1.-mu,4.)*.55;
+  surf=vec4(c*gb,uStarC.w); tS=t; }
+#endif
+#endif
 
 /* Jets: thin, hollow, helical. Brightness follows the square of the spin, as in Blandford-Znajek */
 float jetW(float Y){ return .16+.44*pow(Y,.62); }
@@ -288,6 +311,7 @@ void main(){
   vec4 P=uE0-n.x*uE1-n.y*uE2-n.z*uE3;
   vec3 x=uCam,p=P.xyz,dx,dp,dx2,dp2; float pt=P.w,r,r1,dt;
   vec3 col=vec3(0); float T=1.; int i=0; bool out_=false;
+  vec4 sSurf=vec4(0); float sT=1.; // the star's surface, met part way along a step
   float eP=1.; vec3 xP=uCam; vec3 dir=vec3(0,1,0);
   float dz=h13(vec3(gl_FragCoord.xy,mod(uFrame,64.)*7.));
   for(;i<uSteps;i++){
@@ -311,15 +335,19 @@ void main(){
       vec2 e=x1.xz/max(length(x1.xz),.2), c2=vec2(e.x*e.x-e.y*e.y,2.*e.x*e.y); float st=dot(x1.xz,x1.xz)/(R1*R1);
       p1+=uGW*h*(.4+.6*st)*8./(R1+8.)*(x1/R1*dot(dW,c2)+vec3(-e.y,0,e.x)*2./R1*dot(W,vec2(-c2.y,c2.x))); }
 #else
+#ifndef SEA
+    if(uStarC.w>.004 && uMode!=2) starBall(x,x1,p,pt,col,T,sSurf,sT);
+#endif
     if(uJet>.001 && uMode!=2){ vec3 s=x1-x; float k=clamp(-dot(x.xz,s.xz)/max(dot(s.xz,s.xz),1e-6),0.,1.); vec3 c=x+s*k;
       if(length(c.xz)<jetW(max(abs(x.y),abs(x1.y))) && max(abs(x.y),abs(x1.y))>1.){ float L=length(s)/3.;
         for(int j=0;j<3;j++){ float t=(float(j)+dz)/3.; col+=T*uJet*L*jet(x+s*t,mix(p,p1,t),pt); } } }
 #endif
     float R=min(length(x.xz),length(x1.xz));
     if(R<24. && uMode!=2){
-      float hd=.036*R+.045, Y=max(hd*1.75,uStream>.001?.8+.6*uBall:0.), dy=x1.y-x.y, t0=0.,t1=1.;
+      float hd=.036*R+.045, Y=max(hd*1.75,uStream>.001?.7:0.), dy=x1.y-x.y, t0=0.,t1=1.;
       if(abs(dy)>1e-5){ float ta=(-Y-x.y)/dy,tb=(Y-x.y)/dy; t0=max(0.,min(ta,tb)); t1=min(1.,max(ta,tb)); }
       else if(abs(x.y)>Y) t1=-1.;
+      t1=min(t1,sT);
       if(t1>t0){
         float ds=(t1-t0)*length(x1-x); int N=int(clamp(ds/(hd*.95)+.6,1.,uStream>.001?6.:5.)); float d=ds/float(N);
         for(int j=0;j<N;j++){ float t=mix(t0,t1,(float(j)+dz)/float(N)); vec3 em; float sg;
@@ -328,6 +356,7 @@ void main(){
         if(T<.012) break;
       }
     }
+    if(sSurf.w>0.){ col+=T*sSurf.w*sSurf.rgb; T*=1.-sSurf.w; sSurf=vec4(0); sT=1.; if(T<.012) break; }
     x=x1;p=p1;
     if(dot(x,x)>uFar*uFar && dot(x,dx2)<0.){ out_=true; dir=normalize(-dx2); break; }
   }

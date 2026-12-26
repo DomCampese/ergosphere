@@ -90,26 +90,38 @@ let buf=[0,1].map(()=>{ const b=gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER
 const vao = buf.map(b=>{ const v=gl.createVertexArray(); gl.bindVertexArray(v); gl.bindBuffer(gl.ARRAY_BUFFER,b); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0,4,gl.FLOAT,false,16,0); return v; });
 gl.bindVertexArray(null); gl.bindBuffer(gl.ARRAY_BUFFER,null);
 const xf = gl.createTransformFeedback(); let cur=0, starAge=-1;
+/* The star itself is followed on the CPU: its centre plus two neighbours, so its stretch is the real tidal one */
+let ball=null; const R0=1.95;
+function ballStep(T){ const n=Math.max(1,Math.ceil(T/.14)), h=T/n;
+  for (const b of ball.pts) for (let i=0;i<n;i++){ let k=deriv(b.x,b.p,-b.e), g=h/Math.max(k.dt,.05); const m=deriv(b.x.map((c,j)=>c+.5*g*k.dx[j]),b.p.map((c,j)=>c+.5*g*k.dp[j]),-b.e); g=h/Math.max(m.dt,.05);
+    b.v=m.dx.map(c=>c/Math.max(m.dt,.05)); b.x=b.x.map((c,j)=>c+g*m.dx[j]); b.p=b.p.map((c,j)=>c+g*m.dp[j]); }
+  const [o,u,w]=ball.pts.map(b=>b.x), k=1/ball.d, a=(u[0]-o[0])*k, b=(w[0]-o[0])*k, c=(u[2]-o[2])*k, d=(w[2]-o[2])*k, D=a*d-b*c, q=a*a+b*b+c*c+d*d, long=Math.sqrt(.5*(q+Math.sqrt(Math.max(q*q-4*D*D,0))));
+  ball.long=long; ball.w=1-ease(clamp((long-2.3)/1.7,0,1)); const z=(Math.abs(D)<.12?.12*Math.sign(D||1):D)*R0; ball.inv=[d/z,-b/z,-c/z,a/z]; if (!isFinite(long)||ball.w<=0||metric(o).r<2.2) ball=null; }
+function starUniforms(){ const b=ball&&starAge>=0?ball:null, o=b?b.pts[0]:null; return {uStarC:b?[...o.x,b.w*clamp(starAge/1.2,0,1)]:[0,0,0,0],uStarM:b?b.inv:[1,0,0,1],uStarV:b?[o.v[0],o.v[2]]:[0,0]}; }
+const gasIn=()=>ball?ease(clamp((ball.long-1.6)/1.3,0,1)):1;
 function feed(){
-  const th=S.az+2.2+Math.random()*.5, R=15.5, c=Math.cos(th), s=Math.sin(th), x=[R*c,0,R*s], {f,l}=metric(x);
-  const rh=[c,0,s], ph=[-s,0,c], L=4.32-1.05*A, be=L/R; let lo=-1, hi=0;
-  for (let i=0;i<50;i++){ const m=(lo+hi)/2, k=m*dot3(l,rh)+be*dot3(l,ph)+1; (m*m+be*be-f*k*k>0)?lo=m:hi=m; }
+  const th=S.az-2.25+Math.random()*.2, R=18, c=Math.cos(th), s=Math.sin(th), x=[R*c,0,R*s], {f,l}=metric(x), E=.968; // bound, so the gas comes back round
+  const rh=[c,0,s], ph=[-s,0,c], L=4.12-1.05*A, be=L/R; let lo=-1, hi=0;
+  for (let i=0;i<50;i++){ const m=(lo+hi)/2, k=m*dot3(l,rh)+be*dot3(l,ph)+E; (m*m+be*be+1-E*E-f*k*k>0)?lo=m:hi=m; }
   const p=rh.map((q,i)=>lo*q+be*ph[i]), d=new Float32Array(NP*4), g=()=>Math.sqrt(-2*Math.log(1-Math.random()*.999))*Math.cos(TAU*Math.random());
-  // a lumpy star: tides draw each lump out into its own filament
-  const lumps=Array.from({length:260},()=>{ const q=1.25*Math.pow(Math.random(),.55), t=Math.random()*TAU, w=.05+.10*Math.random(); return [q*Math.cos(t),q*Math.sin(t),w,1+.045*g()]; });
-  for (let i=0;i<NP;i++){ let a,b,k; if (i%5<3){ const c=lumps[Math.random()*Math.random()*260|0]; a=c[0]+c[2]*g(); b=c[1]+c[2]*g(); k=c[3]+.002*g(); }
-    else { const q=1.4*Math.sqrt(Math.random()), t=Math.random()*TAU; a=q*Math.cos(t); b=q*Math.sin(t); k=1+.05*g(); }
-    d.set([x[0]+a,x[2]+b,p[0]*k,p[2]*k],i*4); }
+  const seed=(a,b)=>{ const y=[x[0]+a,0,x[2]+b], q=metric(y), lp=dot3(q.l,p), f=q.f; return {x:y,p:p.slice(),v:[0,0,0],e:(-f*lp+Math.sqrt(f*f*lp*lp+(1+f)*(dot3(p,p)+1-f*lp*lp)))/(1+f)}; };
+  ball={d:.4,w:1,long:1,pts:[seed(0,0),seed(.4,0),seed(0,.4)]}; ballStep(1e-3);
+  // lumps inside it: tides draw each one out into its own filament
+  const lumps=Array.from({length:300},()=>{ const q=1.8*Math.pow(Math.random(),.55), t=Math.random()*TAU, w=.035+.08*Math.random(); return [q*Math.cos(t),q*Math.sin(t),w,1+.055*g(),.055*g()]; });
+  for (let i=0;i<NP;i++){ let a,b,k,j=0; if (i%4<3){ const c=lumps[Math.random()*Math.random()*300|0]; a=c[0]+c[2]*g(); b=c[1]+c[2]*g(); k=c[3]+.002*g(); j=c[4]; }
+    else { const q=1.9*Math.sqrt(Math.random()), t=Math.random()*TAU; a=q*Math.cos(t); b=q*Math.sin(t); k=1+.05*g(); j=.04*g(); }
+    d.set([x[0]+a,x[2]+b,p[0]*k-p[2]*j,p[2]*k+p[0]*j],i*4); }
   gl.bindBuffer(gl.ARRAY_BUFFER,buf[cur]); gl.bufferSubData(gl.ARRAY_BUFFER,0,d); gl.bindBuffer(gl.ARRAY_BUFFER,null); starAge=0; S.rise=(S.el<0?-1:1)*Math.max(Math.abs(S.el),.5); S.intro=99; S.tDist=Math.max(S.tDist,25);
 }
 function simulate(dt){
-  const n=clamp(Math.ceil(dt/.16),1,8); P.sim.use().set({uA:A,uRh:horizon(A),uDt:dt/n,uDrag:.011});
+  if (ball) ballStep(dt); // gas drag only starts once the star has come apart
+  const n=clamp(Math.ceil(dt/.16),1,8); P.sim.use().set({uA:A,uRh:horizon(A),uDt:dt/n,uDrag:ball?0:.004+.03*ease(clamp((starAge-15)/8,0,1))});
   gl.enable(gl.RASTERIZER_DISCARD); gl.bindTransformFeedback(gl.TRANSFORM_FEEDBACK,xf);
   for (let i=0;i<n;i++){ gl.bindVertexArray(vao[cur]); gl.bindBufferBase(gl.TRANSFORM_FEEDBACK_BUFFER,0,buf[1-cur]);
     gl.beginTransformFeedback(gl.POINTS); gl.drawArrays(gl.POINTS,0,NP); gl.endTransformFeedback(); gl.bindBufferBase(gl.TRANSFORM_FEEDBACK_BUFFER,0,null); cur=1-cur; }
   gl.bindTransformFeedback(gl.TRANSFORM_FEEDBACK,null); gl.disable(gl.RASTERIZER_DISCARD);
   to(tStream); gl.clearColor(0,0,0,0); gl.clear(gl.COLOR_BUFFER_BIT); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE,gl.ONE);
-  P.splat.use().set({uA:A,uPt:6,uMass:120/NP*8*1.75}); gl.bindVertexArray(vao[cur]); gl.drawArrays(gl.POINTS,0,NP); gl.disable(gl.BLEND);
+  P.splat.use().set({uA:A,uPt:mix(6,8,clamp((starAge-10)/6,0,1)),uMass:120/NP*8*mix(2.6,4.2,clamp((starAge-10)/8,0,1))}); gl.bindVertexArray(vao[cur]); gl.drawArrays(gl.POINTS,0,NP); gl.disable(gl.BLEND);
 }
 
 /* ---------- state ---------- */
@@ -288,8 +300,8 @@ function trace(cam,w,h,j,n){
   const rin=merge?merge.cav:Math.max(isco(A),S.cav), rout=merge?Math.max(S.rout,23.5):Math.max(S.rout,rin+1,Math.min(23.5,S.cav*1.8)), g=S.scope>.02&&S.mode===0?3:S.mode;
   P0.use().set({uRes:[w,h],uTan:cam.tan,uJit:[halton(j,2)-.5,halton(j,3)-.5],uCam:cam.x,uE0:cam.e[0],uE1:cam.e[1],uE2:cam.e[2],uE3:cam.e[3],
     uA:A,uRh:merge?1:rh,uRin:rin,uRout:rout,uDisk:S.rout>1?1:0,uTemp:S.temp/1000*(merge?.84:1),uTime:S.time,uK:coarse?.105:.085,uFar:Math.max(42,cam.r*1.15),uPix:2*cam.ty/h,uFrame:n,
-    uInside:!merge&&cam.r<rh*1.02?1:0,uBeam:S.beam,uStream:starAge<0?0:clamp((95-starAge)/25,0,1),uSteps:merge?(coarse?200:270):coarse?170:230,uMode:g,tNoise:0,tSky:1,tStream:2,
-    uJet:merge?0:S.jet*(A*A/.81)*clamp(1-3*S.scope,0,1)*(1+(starAge>14?1.6*ease(clamp((starAge-14)/8,0,1))*clamp((80-starAge)/40,0,1):0)),uErgo:S.ergo,uRadio:S.scope,uBall:starAge<0?0:1-ease(clamp((starAge-1.5)/7,0,1))});
+    uInside:!merge&&cam.r<rh*1.02?1:0,uBeam:S.beam,uStream:starAge<0?0:clamp((95-starAge)/25,0,1)*gasIn(),uSteps:merge?(coarse?200:270):coarse?170:230,uMode:g,tNoise:0,tSky:1,tStream:2,
+    uJet:merge?0:S.jet*(A*A/.81)*clamp(1-3*S.scope,0,1)*(1+(starAge>14?1.6*ease(clamp((starAge-14)/8,0,1))*clamp((80-starAge)/40,0,1):0)),uErgo:S.ergo,uRadio:S.scope,...starUniforms()});
   if (world){ const T=planckRGB(S.temp*.95/1000); P0.set({uView:cam.view,uSwell:swellAt(world.t),uSeaT:world.t,uEye:world.eye,uGlow:T}); }
   if (merge){ const m=merge, c=Math.cos(m.ph)*m.d, z=Math.sin(m.ph)*m.d;
     P0.set({uB0:[c*M2,0,z*M2,M1],uB1:[-c*M1,0,-z*M1,M2],uMini:S.rout>1?Math.max(.01,Math.min(3.1,.46*m.d))*clamp((m.d-1)/1.2,0,1):0,uOm:m.om,uGW:.16,'uW[0]':waves()}); }
@@ -362,7 +374,7 @@ function advance(dt){
     if (S.rise){ S.el+=(S.rise-S.el)*(1-Math.exp(-dt*1.1)); if (Math.abs(S.rise-S.el)<.01) S.rise=0; }
     S.az+=S.vAz*dt; S.el=clamp(S.el+S.vEl*dt,-1.45,1.45); const k=Math.exp(-dt*3.2); S.vAz*=k; S.vEl*=k; if (Math.abs(S.vAz)+Math.abs(S.vEl)<1e-3) S.vAz=S.vEl=0;
   }
-  if (starAge>=0){ starAge+=dt; simulate(dt*5.5); if (starAge>95) starAge=-1; }
+  if (starAge>=0){ starAge+=dt; simulate(dt*6.5); if (starAge>95) starAge=-1; }
   $('world').disabled=!!world||!built(seaP); $('feed').disabled=!!merge||(starAge>=0&&starAge<20); $('merge').disabled=!!merge||!binReady();
   document.body.classList.toggle('idle',!fall&&!tour&&!world&&clock-lastUI>14&&$('tune').hidden&&$('info').hidden);
 }
@@ -475,6 +487,6 @@ const jobs=[()=>resize(),bakeNoise,...[0,1,2,3,4,5].map(i=>()=>bakeSky(i))]; let
     if (ji<jobs.length){ jobs[ji++](); $('lb').style.width=100*ji/jobs.length+'%'; return setTimeout(boot,16); }
     render();
   } catch(e){ console.error(e); return fail('The graphics driver refused the simulation: '+String(e.message).slice(0,140)); }
-  $('load').classList.add('off'); setTimeout(()=>{ built(bin); built(seaP); },window.ERGO_TEST?0:1500); window.ERGO={score,mood,bin,seaP,startWorld,endWorld,get world(){return world},startMerge,startTour,endMerge,photo,setErgo,setScope,setSpin,get merge(){return merge},get tour(){return tour},S,render,advance,feed,startFall,resize,hud,get fall(){return fall},get steps(){return lastSteps}}; if (!window.ERGO_TEST) requestAnimationFrame(t=>{ last=t; loop(t); });
+  $('load').classList.add('off'); setTimeout(()=>{ built(bin); built(seaP); },window.ERGO_TEST?0:1500); window.ERGO={score,mood,bin,seaP,startWorld,endWorld,get world(){return world},startMerge,startTour,endMerge,photo,setErgo,setScope,setSpin,get merge(){return merge},get tour(){return tour},S,render,advance,feed,startFall,resize,hud,get fall(){return fall},get ball(){return ball},age:()=>starAge,get steps(){return lastSteps}}; if (!window.ERGO_TEST) requestAnimationFrame(t=>{ last=t; loop(t); });
 })();
 })();
