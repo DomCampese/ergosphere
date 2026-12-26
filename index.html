@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Ergosphere</title>
+<meta name="claude:search" content="An interactive black hole simulator that fills the screen. Every pixel is a light ray traced through curved Kerr spacetime. Drag to orbit, feed it a star and watch it shred, or fall through the event horizon. Similar to the black hole renders in space films.">
+<meta name="description" content="A spinning black hole, ray traced live in your browser. Orbit it, feed it a star, or fall in.">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#000000">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' fill='black'/><ellipse cx='16' cy='16' rx='15' ry='4' fill='%23ffb259'/><circle cx='16' cy='16' r='8' fill='black' stroke='%23ffd9a0' stroke-width='2'/></svg>">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Michroma&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--ink:#f6efe6;--dim:#b9afa5;--hot:#ffb566;--panel:rgba(12,9,8,.82);--line:rgba(255,226,196,.18);
+ --t:env(safe-area-inset-top,0px);--b:env(safe-area-inset-bottom,0px);--l:env(safe-area-inset-left,0px);--r:env(safe-area-inset-right,0px)}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%;margin:0;background:#000;overflow:hidden;overscroll-behavior:none}
+body{color:var(--ink);font:16px/1.5 "IBM Plex Sans",system-ui,sans-serif;-webkit-text-size-adjust:100%}
+canvas{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:grab}
+canvas:active{cursor:grabbing}
+button,input{font:inherit;color:inherit}
+button{cursor:pointer;-webkit-tap-highlight-color:transparent}
+:focus-visible{outline:2px solid var(--hot);outline-offset:3px}
+h1,h2{font-family:Michroma,"IBM Plex Sans",sans-serif;font-weight:400;line-height:1.15;margin:0}
+.ui{transition:opacity .7s}
+header{position:fixed;top:calc(var(--t) + 18px);left:calc(var(--l) + 20px);right:calc(var(--r) + 20px);pointer-events:none;text-shadow:0 1px 14px #000}
+h1{font-size:clamp(21px,5.6vw,34px)}
+header p{margin:8px 0 0;color:var(--dim);max-width:34ch;font-size:15px}
+footer{position:fixed;left:calc(var(--l) + 16px);right:calc(var(--r) + 16px);bottom:calc(var(--b) + 16px);display:flex;flex-direction:column;gap:14px;pointer-events:none}
+footer>*{pointer-events:auto}
+#hud{display:flex;gap:6px 22px;flex-wrap:wrap;margin:0;pointer-events:none;text-shadow:0 0 8px #000,0 0 3px #000;font-size:14px;color:var(--dim);font-variant-numeric:tabular-nums}
+#hud div{display:flex;gap:7px}#hud dt{margin:0}#hud dd{margin:0;color:var(--ink);font-weight:500}
+.bar{display:flex;gap:10px;align-items:center}
+.go{flex:1 1 0;max-width:210px;min-height:52px;border-radius:26px;border:1px solid var(--line);background:var(--panel);font-weight:600;padding:0 14px}
+.go.main{background:var(--hot);border-color:var(--hot);color:#1c0d02}
+.go:disabled{opacity:.45;cursor:default}
+.ic{flex:none;width:52px;height:52px;border-radius:50%;border:1px solid var(--line);background:var(--panel);display:grid;place-items:center;padding:0}
+.ic svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.ic[aria-pressed=true],.ic[aria-expanded=true]{color:var(--hot);border-color:var(--hot)}
+@media(hover:hover){.go:hover:not(:disabled),.ic:hover{border-color:var(--hot)}}
+.sheet{position:fixed;z-index:3;left:calc(var(--l) + 12px);right:calc(var(--r) + 12px);bottom:calc(var(--b) + 82px);max-width:420px;max-height:min(62vh,560px);overflow:auto;background:var(--panel);border:1px solid var(--line);border-radius:20px;padding:20px;backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px)}
+.sheet[hidden]{display:none}
+.sheet h2{font-size:17px;margin-bottom:12px}.sheet p{margin:0 0 12px;font-size:15.5px}
+.row{display:grid;grid-template-columns:1fr auto;margin:0 0 10px;font-size:15px}
+.row output{color:var(--hot);font-variant-numeric:tabular-nums}
+.row input{grid-column:1/-1;width:100%;height:36px;margin:0;accent-color:var(--hot)}
+.seg{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;border:1px solid var(--line);border-radius:14px;padding:4px;margin:4px 0 12px}
+.seg button{min-height:44px;border:0;border-radius:10px;background:none;font-size:14px;padding:0 4px}
+.seg [aria-pressed=true]{background:var(--ink);color:#120b06;font-weight:600}
+.chk{display:flex;gap:12px;align-items:center;min-height:44px;font-size:15px}.chk input{width:22px;height:22px;accent-color:var(--hot);flex:none}
+#say{position:fixed;left:24px;right:24px;top:calc(var(--t) + 15vh);text-align:center;font-size:clamp(18px,4.8vw,25px);line-height:1.35;text-shadow:0 0 18px #000,0 0 5px #000;opacity:0;transition:opacity .8s;pointer-events:none;text-wrap:balance}
+#say.on{opacity:1}
+#end{position:fixed;inset:0;z-index:4;display:grid;place-content:center;justify-items:center;gap:18px;padding:28px;text-align:center;background:#000}
+#end[hidden]{display:none}#end h2{font-size:clamp(22px,6vw,38px)}#end p{margin:0;max-width:42ch;color:var(--dim)}
+#end .go{flex:none;min-width:180px}
+body.falling .hide,body.idle .fade{opacity:0;pointer-events:none}body.falling .hide *{pointer-events:none}
+#load{position:fixed;inset:0;z-index:5;background:#000;display:grid;place-content:center;justify-items:center;gap:16px;text-align:center;padding:24px;transition:opacity 1.2s}
+#load.off{opacity:0;pointer-events:none}
+#load i{display:block;width:180px;height:2px;background:#33261c}#load b{display:block;height:100%;width:0;background:var(--hot)}
+@media(min-width:760px){header{top:32px;left:36px}footer{left:36px;right:36px;bottom:32px}.sheet{left:36px;bottom:104px}.bar{max-width:640px}}
+@media(max-height:460px){header p{display:none}.sheet{max-height:58vh}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<canvas id="c" tabindex="0" aria-label="Live view of a spinning black hole. Drag or use arrow keys to orbit, pinch or scroll to zoom."></canvas>
+<header class="ui hide fade"><h1>Ergosphere</h1><p>A spinning black hole. Every pixel is a ray of light, bent by gravity as you watch.</p></header>
+<p id="say" role="status"></p>
+<section class="sheet" id="tune" hidden aria-label="Controls">
+ <h2>Controls</h2>
+ <div class="seg" id="mode"><button data-m="0" aria-pressed="true">Natural</button><button data-m="1" aria-pressed="false">Redshift</button><button data-m="2" aria-pressed="false">Warped grid</button></div>
+ <label class="row">Spin<output id="oS"></output><input id="spin" type="range" min="0" max="0.99" step="0.01" value="0.9"></label>
+ <label class="row">Disk temperature<output id="oT"></output><input id="temp" type="range" min="2500" max="20000" step="100" value="5600"></label>
+ <label class="row">Disk size<output id="oD"></output><input id="disk" type="range" min="0" max="20" step="0.5" value="17"></label>
+ <label class="chk"><input id="beam" type="checkbox" checked>Relativistic beaming: brighten the side racing toward you</label>
+</section>
+<section class="sheet" id="info" hidden aria-label="How it works">
+ <h2>What you are looking at</h2>
+ <p>For each pixel, your graphics chip follows one ray of light backward through the Kerr metric, the 1963 solution for a rotating black hole. It solves Hamilton's equations at every step.</p>
+ <p>The hoop above and below the shadow is the far side of the disk. Its light climbs over the hole and bends down to you.</p>
+ <p>One side is brighter because that gas is moving toward you at up to half the speed of light.</p>
+ <p>Feed it a star, and up to 50,000 bits of gas each fall along their own path. Tides pull them into a stream. The pull is real, but the drag that settles the gas is a simplification, and the star has no gravity of its own.</p>
+ <p>Distances are in M, half the width of a non-spinning hole's horizon radius. For a hole of 10 million Suns, 1 M is about 15 million km.</p>
+ <p>It is plain WebGL2 and JavaScript, with no libraries, images or video.</p>
+</section>
+<footer class="ui">
+ <dl id="hud" class="fade"><div><dt>Distance</dt><dd id="hR">–</dd></div><div><dt id="hTl">Your clock</dt><dd id="hT">–</dd></div><div><dt>Ray steps</dt><dd id="hN">–</dd></div></dl>
+ <div class="bar hide fade">
+  <button class="go main" id="fall">Fall in</button><button class="go" id="feed">Feed it a star</button>
+  <button class="ic" id="bTune" aria-label="Controls" aria-expanded="false"><svg viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg></button>
+  <button class="ic" id="bSnd" aria-label="Sound" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M4 10v4h4l5 4V6L8 10zM17 9a4 4 0 0 1 0 6"/></svg></button>
+  <button class="ic" id="bInfo" aria-label="How it works" aria-expanded="false"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8v.01"/></svg></button>
+ </div>
+</footer>
+<section id="end" hidden><h2>No way back</h2><p id="endT"></p><button class="go main" id="back">Start over</button></section>
+<div id="load"><h2>Ergosphere</h2><i><b id="lb"></b></i><span id="lt">Bending spacetime</span></div>
+<script src="shaders.js"></script>
+<script src="main.js"></script>
+</body>
+</html>
