@@ -90,7 +90,7 @@ void main(){
 const TRACE_FS = HEAD + GEO + HASH + `
 out vec4 o;
 uniform vec2 uRes,uTan,uJit; uniform vec3 uCam; uniform vec4 uE0,uE1,uE2,uE3;
-uniform float uRh,uRin,uRout,uTemp,uTime,uK,uFar,uPix,uFrame,uInside,uBeam,uDisk,uStream,uJet,uErgo,uMini,uOm,uGW,uRadio; uniform int uSteps,uMode;
+uniform float uRh,uRin,uRout,uTemp,uTime,uK,uFar,uPix,uFrame,uInside,uBeam,uDisk,uStream,uJet,uErgo,uMini,uOm,uGW,uRadio,uBall; uniform int uSteps,uMode;
 #ifdef BIN
 uniform vec2 uW[50];
 #endif
@@ -157,10 +157,13 @@ void medium(vec3 x, vec3 p, float pt, float hd, out vec3 em, out float sig){
   if(uStream>.001 && R2<576.){
     vec4 s=textureLod(tStream,x.xz/48.+.5,0.);
     if(s.r>.002){
-      vec3 v=vec3(s.g,0,s.b)/s.r; float hs=.42+.012*rd, vy=x.y/hs;
-      float den=s.r*exp(-vy*vy)*uStream, g=shift(x,v,p,pt), gb=mix(1.,g,uBeam), hot=9.5+34./(rd+1.), nz=textureLod(tNoise,vec3(x.xz*.09,x.y*.2+uTime*.004),0.).g, th=min(s.r,3.);
-      vec3 e=uMode==1?heat(g)*.6:pow(planck(hot*gb),vec3(1.5))*pow(gb,3.)*(.35+4.5/rd)*(.07+.32*th)*(.15+3.4*nz*nz);
-      float ss=min(den*1.5,9.); em+=e*ss; sig+=ss; }
+      /* s = mass, momentum, energy. Whatever motion is left after the average flow is gas colliding with gas: a shock. */
+      vec3 v=vec3(s.g,0,s.b)/s.r; float th=min(s.r,4.), core=smoothstep(.05,2.2,s.r), hs=.30+.010*rd+uBall*.5*sqrt(core), vy=x.y/hs;
+      float sh=smoothstep(.002,.035,max(s.a/s.r-dot(v,v),0.))*(1.-uBall);
+      float den=s.r*(.35+.65*core)*exp(-vy*vy)*uStream, g=shift(x,v,p,pt), gb=mix(1.,g,uBeam);
+      float lump=s.r/(s.r+.9), hot=14.+30./(rd+1.)+sh*14.; vec3 tint=mix(vec3(.10,.30,1.),vec3(1.,.94,.90),clamp(lump*lump*1.5+sh*.6-.12,0.,1.));
+      vec3 e=uMode==1?heat(g)*.6:planck(hot*gb)*tint*pow(gb,3.)*((.8+9./(rd+1.))*(.25+2.6*lump*lump*lump)*(1.+uBall)+sh*(2.+26./(rd+1.)));
+      float ss=min(den*(1.5+uBall*2.),9.); em+=e*ss; sig+=ss; }
   }
 #ifdef BIN
   /* gas captured by each hole */
@@ -284,7 +287,7 @@ void main(){
 #endif
     float R=min(length(x.xz),length(x1.xz));
     if(R<24. && uMode!=2){
-      float hd=.036*R+.045, Y=max(hd*2.,uStream>.001?.8:0.), dy=x1.y-x.y, t0=0.,t1=1.;
+      float hd=.036*R+.045, Y=max(hd*2.,uStream>.001?.8+.6*uBall:0.), dy=x1.y-x.y, t0=0.,t1=1.;
       if(abs(dy)>1e-5){ float ta=(-Y-x.y)/dy,tb=(Y-x.y)/dy; t0=max(0.,min(ta,tb)); t1=min(1.,max(ta,tb)); }
       else if(abs(x.y)>Y) t1=-1.;
       if(t1>t0){
@@ -333,7 +336,8 @@ void main(){ vec2 e=1./vec2(textureSize(t,0)); vec3 s=textureLod(t,uv,0.).rgb*4.
   for(int y=-1;y<=1;y++)for(int x=-1;x<=1;x++) if(x!=0||y!=0) s+=textureLod(t,uv+vec2(x,y)*e,0.).rgb*((x==0||y==0)?2.:1.);
   o=vec4(s/16.*uGain,0); }`;
 
-const FINAL_FS = HEAD + `in vec2 uv; out vec4 o; uniform sampler2D tC,tB,tE; uniform float uAuto,uBloom,uFade,uTime,uScope,uSig,uAsp;
+const FINAL_FS = HEAD + `in vec2 uv; out vec4 o; uniform sampler2D tC,tB,tE; uniform float uFall,uTide,uFlash;
+uniform float uAuto,uBloom,uFade,uTime,uScope,uSig,uAsp;
 vec3 aces(vec3 v){ v=mat3(.59719,.07600,.02840,.35458,.90834,.13383,.04823,.01566,.83777)*v;
   v=(v*(v+.0245786)-.000090537)/(v*(.983729*v+.4329510)+.238081);
   return clamp(mat3(1.60475,-.10208,-.00327,-.53108,1.10813,-.07276,-.07367,-.00605,1.07602)*v,0.,1.); }
@@ -342,8 +346,11 @@ void main(){ vec2 d=uv-.5; float q=dot(d,d); vec2 k=d*q*.006, e=1./vec2(textureS
   vec3 bl=(textureLod(tC,uv+vec2(e.x,0),0.).rgb+textureLod(tC,uv-vec2(e.x,0),0.).rgb+textureLod(tC,uv+vec2(0,e.y),0.).rgb+textureLod(tC,uv-vec2(0,e.y),0.).rgb)*.25;
   c=max(c+(c-bl)*.35*min(1.,1./(.2+max(c.r,c.g))),0.);
   c+=textureLod(tB,uv,0.).rgb*uBloom;
+  /* the fall: light streaks outward with the tide, and colour survives the exposure change */
+  if(uTide>.001){ vec3 z=vec3(0); float w=0., j=fract(52.9829*fract(dot(gl_FragCoord.xy,vec2(.06711,.00584)))); for(int i=0;i<14;i++){ float t=(float(i)+j)/14., g=1.-t*.75; z+=g*min(textureLod(tC,.5+d*(1.-uTide*t*.42*q*2.),0.).rgb,vec3(24.)); w+=g; } c=mix(c,z/w,min(q*3.*uTide,.75)); }
   float lum=0.; for(int y=0;y<3;y++)for(int x=0;x<3;x++) lum+=dot(textureLod(tE,vec2(x,y)*.4+.1,0.).rgb,vec3(.3,.5,.2))/9.;
   c*=mix(1.,min(1.15,.17/(lum+.04)),uAuto);
+  if(uFall>.001){ float y=dot(c,vec3(.25,.6,.15)); c=max(mix(vec3(y),c,1.+.8*uFall),0.)*vec3(1.08,.97,1.)*(1.+.5*uFall+1.5*uTide); }
   c*=1.-q*.85; c=aces(c*1.05); c=pow(c,vec3(1./2.2));
   if(uScope>.001){ /* the same light, through a telescope as wide as the Earth */
     float g=0.,w=0.; for(int i=0;i<64;i++){ float r=sqrt((float(i)+.5)/64.)*2.3,a=float(i)*2.39996; vec2 k=r*uSig*uScope*vec2(cos(a)/uAsp,sin(a));
@@ -351,7 +358,7 @@ void main(){ vec2 d=uv-.5; float q=dot(d,d); vec2 k=d*q*.006, e=1./vec2(textureS
     g=clamp(g/w/(lum*7.5+.01),0.,1.4); g=g/(1.+.25*g);
     c=mix(c,clamp(vec3(2.*g,2.*g-.5,2.*g-1.),0.,1.),smoothstep(0.,.45,uScope)); }
   c+=(fract(sin(dot(gl_FragCoord.xy+fract(uTime)*91.,vec2(12.9898,78.233)))*43758.5453)-.5)*.018;
-  o=vec4(c*uFade,1); }`;
+  o=vec4(mix(c*uFade,vec3(.93,.97,1.),uFlash),1); }`;
 
 /* A star's gas: every particle follows its own massive-particle geodesic (transform feedback) */
 const SIM_VS = HEAD + GEO + `
@@ -376,4 +383,4 @@ void main(){ vec3 x=vec3(aS.x,0,aS.y),p=vec3(aS.z,0,aS.w),dx,dp; float r,dt,f; v
   geo(x,p,-e,dx,dp,r,dt); v=dx.xz/max(dt,.05);
   gl_Position=vec4(aS.xy/24.,0,1); if(abs(aS.x)>30.) gl_Position=vec4(9,9,9,1); gl_PointSize=uPt; }`;
 const SPLAT_FS = HEAD + `in vec2 v; out vec4 o; uniform float uMass;
-void main(){ vec2 q=gl_PointCoord*2.-1.; float m=exp(-dot(q,q)*2.6)*uMass; o=vec4(m,v*m,m); }`;
+void main(){ vec2 q=gl_PointCoord*2.-1.; float m=exp(-dot(q,q)*2.6)*uMass; o=vec4(m,v*m,dot(v,v)*m); }`;
