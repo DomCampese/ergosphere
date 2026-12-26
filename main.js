@@ -449,7 +449,7 @@ function tune(raw){ fps=mix(fps,1/raw,.06); if (window.ERGO_PX||busy) return; if
     if (k<.82&&px>pxMin) return setPx(px*Math.max(k,.35)); if (k>1.45&&room&&slow<4) return setPx(Math.min(px*Math.min(k*.85,2),tune.cap||1e9)); }
   if (slow>16&&px>pxMin){ tune.cap=px*.95; setPx(px*.72); }
   else if (!gpuN&&quick>110&&px<Math.min(pxMax,tune.cap||1e9)) setPx(Math.min(px*1.25,tune.cap||1e9)); }
-function loop(t){ requestAnimationFrame(loop); const raw=(t-last)/1000; last=t; if (raw>0&&raw<.5) tune(raw); const dt=clamp(raw,0,.05); if (busy||(fall&&fall.over)) return; advance(dt); hud(render()); audio(); }
+function loop(t){ requestAnimationFrame(loop); const raw=(t-last)/1000; last=t; if (raw>0&&raw<.5) tune(raw); const dt=clamp(raw,0,.05); if (busy||document.body.classList.contains('lab-open')||(fall&&fall.over)) return; advance(dt); hud(render()); audio(); }
 
 /* ---------- sound: a small organ, a big room, and the scene in charge ----------
    Every node is made once and reused, so nothing piles up however long it plays. Chords are MIDI notes. */

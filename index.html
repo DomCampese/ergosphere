@@ -105,10 +105,12 @@ body.falling .hide,body.idle .fade{opacity:0;pointer-events:none}body.falling .h
 .worm:not(.film) #stop span:nth-child(2){display:none!important}#stop span:nth-child(3),.world:not(.worm) #stop span:nth-child(3){display:none!important}.worm:not(.film) #stop span:nth-child(3){display:inline!important}
 @media(max-width:899px){.act{font-size:12.5px;letter-spacing:-.01em}}@media(min-width:900px) and (max-width:1180px){.act{padding:0 9px;gap:6px;font-size:14px}.go.main{padding:0 16px}.ic{width:38px}}
 </style>
+<link rel="stylesheet" href="photon-lab.css">
 </head>
 <body>
 <canvas id="c" tabindex="0" aria-label="Live view of a spinning black hole. Drag or use arrow keys to orbit, pinch or scroll to zoom."></canvas>
 <header class="ui hide fade"><h1>Ergosphere</h1><p>A spinning black hole. Every pixel is a ray of light, bent by gravity as you watch.</p></header>
+<button id="openLab" class="ui hide fade" aria-haspopup="dialog">↗ Photon Lab</button>
 <p id="say" role="status"></p>
 <section class="sheet" id="tune" hidden aria-label="Controls">
  <h2>Controls</h2>
@@ -171,6 +173,23 @@ body.falling .hide,body.idle .fade{opacity:0;pointer-events:none}body.falling .h
 </footer>
 <section id="end" hidden><h2>No way back</h2><p id="endT"></p><p class="big credit">Ergosphere</p><div class="btns"><button class="go main" id="back">Start over</button><button class="go" id="again">Play it again</button></div></section>
 <div id="load"><h2>Ergosphere</h2><i><b id="lb"></b></i><span id="lt">Bending spacetime</span></div>
+<dialog id="photonLab" aria-labelledby="labTitle">
+ <div class="lab-head"><div><p class="lab-kicker">Ergosphere / Field notes 01</p><h2 id="labTitle">The edge of escape</h2></div><button id="closeLab" class="lab-close" aria-label="Close Photon Lab" autofocus>×</button></div>
+ <div class="lab-layout">
+  <div class="lab-viewport"><canvas id="photonCanvas" role="img" aria-label="Light trajectories around a non-spinning black hole. The selected ray is mint, the photon sphere is a dashed amber circle. Numerical results are in the adjacent panel."></canvas><div class="lab-caption">PHOTON SCATTERING EXPERIMENT<br>SCHWARZSCHILD · EQUATORIAL PLANE</div><div class="lab-legend"><span>Your photon</span><span>Photon sphere · 3 M</span><span>Reference rays</span></div></div>
+  <div class="lab-controls">
+   <div><p class="lab-kicker">Bend light. Find the limit.</p><h3>A fraction closer.<br>No way back.</h3><p>Light can circle a black hole. Aim near the critical boundary and watch a single ray take the long way home.</p></div>
+   <div class="lab-control"><label for="impact">Impact parameter <output id="impactValue" for="impact">5.205 M</output></label><input id="impact" type="range" min="2.8" max="10" step="0.001" value="5.205" aria-describedby="impactHint"><div class="lab-presets"><button data-impact aria-pressed="false">Capture</button><button data-impact aria-pressed="true">Knife edge</button><button data-impact aria-pressed="false">Escape</button></div></div>
+   <dl class="lab-readings" aria-live="polite"><div><dt>Fate</dt><dd id="rayOutcome">—</dd></div><div><dt>Closest approach</dt><dd id="rayClosest">—</dd></div><div><dt>Deflection</dt><dd id="rayBend">—</dd></div><div><dt>Critical impact</dt><dd>5.196152 M</dd></div></dl>
+   <div class="lab-actions"><button id="launchRay">Launch photon ↗</button><button id="saveRay">Save trajectory</button><button id="shareRay">Share experiment</button></div>
+   <p id="labStatus" class="lab-status" role="status"></p>
+   <p id="impactHint" class="lab-note">Impact parameter is the ray’s offset far from the hole. Below 3√3 M it is captured; just above, it can loop before escaping.</p>
+   <p class="lab-note">A separate, non-spinning experiment: null geodesics integrated with RK4, in units G = c = M = 1. This is a coordinate diagram; animation speed is illustrative. The main scene uses a spinning Kerr black hole.</p>
+  </div>
+ </div>
+</dialog>
+<script src="photon-physics.js"></script>
+<script src="photon-lab.js"></script>
 <script src="shaders.js"></script>
 <script src="flight.js"></script>
 <script src="wormhole.js"></script>
