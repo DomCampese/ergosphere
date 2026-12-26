@@ -61,7 +61,9 @@ float vn(vec3 p, vec3 n, float s){
 void main(){
   vec3 p=vec3(uv,uZ), n=vec3(4,4,2); float a=.5,s=0.,g=0.,w=0.;
   for(int i=0;i<6;i++){ float v=vn(p*n,n,float(i)*17.3); s+=a*v; g+=a*(1.-abs(2.*v-1.)); w+=a; a*=.56; n*=2.; }
-  o=vec4(s/w,g/w,0,1); }`;
+  float W=w,s2=0.,g2=0.; a=.5; w=0.; n=vec3(16,16,4);
+  for(int i=0;i<4;i++){ float v=vn(p*n,n,float(i)*23.7+90.); s2+=a*v; g2+=a*(1.-abs(2.*v-1.)); w+=a; a*=.6; n*=2.; }
+  o=vec4(vec2(s,g)/W,vec2(s2,g2)/w); }`;
 
 /* Milky-way style background, baked once to a cube map */
 const SKY_FS = HEAD + HASH + `
@@ -79,11 +81,14 @@ void main(){
   float w1=fbm(d*3.+2.), w2=fbm(d*5.+w1*2.);
   float band=exp(-pow(abs(lat+(w1-.5)*.16)/(.13+.16*core*core),1.7));
   float lane=smoothstep(.42,.68,fbm(d*6.5+vec3(w2*1.6)))*exp(-pow(abs(lat-.01)/.12,2.));
-  float glow=band*(.25+1.5*pow(core,3.))*(.45+1.1*w2);
-  vec3 c=mix(vec3(.30,.40,.66),vec3(1.,.74,.50),smoothstep(.35,1.,core))*glow;
-  c*=1.-.88*lane;
-  float neb=smoothstep(.52,.86,fbm(d*4.+11.))*band; c+=vec3(.55,.10,.22)*neb*.55;
-  c+=vec3(.05,.10,.20)*pow(fbm(d*2.2+30.),3.)*.7;
+  float fine=fbm(d*19.+w2*3.), rift=fbm(d*vec3(11.)+vec3(w1*3.,w2*2.,w1)+4.);
+  lane=max(lane,smoothstep(.50,.66,rift)*exp(-pow(abs(lat+.015)/.09,2.))*.95);
+  float glow=band*(.24+.62*pow(core,3.))*(.05+1.1*pow(w2,1.6)+2.2*pow(fine,3.));
+  vec3 c=mix(vec3(.26,.38,.72),vec3(1.,.70,.44),smoothstep(.30,1.,core))*glow;
+  c*=mix(vec3(1),vec3(.16,.08,.045),lane);
+  float neb=smoothstep(.54,.80,fbm(d*4.+11.))*band, knots=smoothstep(.60,.78,fbm(d*13.+3.))*band;
+  c+=vec3(.70,.09,.20)*neb*(.25+.9*fine)*.8+vec3(.95,.22,.30)*knots*.35;
+  c+=vec3(.05,.10,.20)*pow(fbm(d*2.2+30.),3.)*.6;
   o=vec4(sqrt(clamp(c*.30,0.,1.)),1); }`;
 
 /* The main event: one curved light ray per pixel */
@@ -132,24 +137,24 @@ void medium(vec3 x, vec3 p, float pt, float hd, out vec3 em, out float sig){
   float R2=dot(x.xz,x.xz), rd=sqrt(max(R2-uA*uA,.01));
   float edge=smoothstep(uRin*.93,uRin*1.22,rd)*(1.-smoothstep(uRout*.5,uRout,rd))*uDisk;
   float v=x.y/hd;
-  if(edge>.001 && abs(v)<2.1){
+  if(edge>.001 && abs(v)<1.8){
+    /* two copies of the pattern, each sheared by the orbit and faded out before it winds up too far */
     float om=1./(pow(rd,1.5)+uA), ph=atan(x.z,x.x)/(2.*PI), T=64.;
-    float a0=fract(uTime/T), a1=fract(uTime/T+.5), w=abs(2.*a0-1.);
-    float k0=floor(uTime/T), k1=floor(uTime/T+.5), s=om*T/(2.*PI), yy=x.y/hd*.10, lr=rd*.105;
-    vec3 q0=vec3((ph-s*(a0-.5))*2., lr+h11(k0)*7., yy+h11(k0+3.)), q1=vec3((ph-s*(a1-.5))*2., lr+h11(k1+9.)*7., yy+h11(k1+5.));
-    vec2 n0=textureLod(tNoise,q0,0.).rg, n1=textureLod(tNoise,q1,0.).rg;
-    vec2 n=mix(n0,n1,w);
-    vec2 d=mix(textureLod(tNoise,q0*vec3(2,4.3,2)+.37,0.).rg,textureLod(tNoise,q1*vec3(2,4.3,2)+.37,0.).rg,w);
-    vec2 e=mix(textureLod(tNoise,q0*vec3(5,13.7,3)+.71,0.).rg,textureLod(tNoise,q1*vec3(5,13.7,3)+.71,0.).rg,w);
-    float m=n.x*.48+d.x*.34+e.x*.18, fil=n.y*.36+d.y*.34+e.y*.30;
-    float den=pow(smoothstep(.33,.66,m),1.7)*2.3+.03;
-    den*=.10+3.4*pow(fil,3.4);
+    float a0=fract(uTime/T), a1=fract(uTime/T+.5), w=smoothstep(.30,.70,abs(2.*a0-1.));
+    float s=om*T/(2.*PI), yy=x.y/hd*.10, lr=rd*.105; vec4 n=vec4(0), d=vec4(0);
+    if(w<.999){ float k=floor(uTime/T); vec3 q=vec3((ph-s*(a0-.5))*2., lr+h11(k)*7., yy+h11(k+3.));
+      n=textureLod(tNoise,q,0.)*(1.-w); d=textureLod(tNoise,q*vec3(2,4.3,2)+.37,0.)*(1.-w); }
+    if(w>.001){ float k=floor(uTime/T+.5); vec3 q=vec3((ph-s*(a1-.5))*2., lr+h11(k+9.)*7., yy+h11(k+5.));
+      n+=textureLod(tNoise,q,0.)*w; d+=textureLod(tNoise,q*vec3(2,4.3,2)+.37,0.)*w; }
+    float m=n.x*.50+d.x*.34+d.z*.16, fil=n.y*.30+d.y*.36+d.w*.34;
+    float den=pow(smoothstep(.35,.64,m),1.6)*2.3+.02;
+    den*=.07+3.9*pow(smoothstep(.22,.92,fil)*1.05,2.5);
     den*=exp(-v*v*1.4)*edge;
     float pr=pow(uRin/rd,.75)*pow(max(1.-sqrt(uRin*.90/max(rd,uRin*.901)),0.),.25)/.488;
     float g=shift(x,om*vec3(-x.z,0,x.x),p,pt);
     if(uMode==1) em=heat(g)*.55;
     else { float gb=mix(1.,g,uBeam);
-      em=pow(planck(uTemp*pr*gb),vec3(1.7))*pow(pr,2.5)*pow(gb,3.)*(.05+1.75*den)*1.75;
+      em=pow(planck(uTemp*pr*gb*.92),vec3(1.8))*pow(pr,2.3)*pow(gb,2.7)*(.03+1.25*pow(den,1.25))*1.55;
       /* radio glow hugs the hole, unlike the visible disk */
       em=mix(em,vec3(.9)*pow(gb,2.)*pow(uRin/rd,2.6)*(.7+.3*den),uRadio); }
     sig=den*5.2/hd*.42; em*=sig;
@@ -177,7 +182,7 @@ void medium(vec3 x, vec3 p, float pt, float hd, out vec3 em, out float sig){
 }
 
 /* Jets: thin, hollow, helical. Brightness follows the square of the spin, as in Blandford-Znajek */
-float jetW(float Y){ return .30+.40*pow(Y,.62); }
+float jetW(float Y){ return .16+.44*pow(Y,.62); }
 vec3 jet(vec3 x, vec3 p, float pt){
   float Y=abs(x.y), R=length(x.xz), w=jetW(Y), u=R/w; if(u>1.||Y<1.) return vec3(0);
   float sg=sign(x.y), ph=atan(x.z,x.x)/(2.*PI), z=Y-uTime*.72;
@@ -186,7 +191,7 @@ vec3 jet(vec3 x, vec3 p, float pt){
   float sheath=exp(-pow((u-.66)/.17,2.)), spine=exp(-u*u*30.);
   float fil=pow(n.g*.55+m.g*.45,4.)*7.5, knot=.45+1.5*smoothstep(.42,.68,n.r);
   float I=(sheath*fil+spine*(.35+.9*m.r))*knot*(1.-smoothstep(.8,1.,u));
-  I*=smoothstep(1.4,6.5,Y)*exp(-Y/17.)*1.25*2.6/(w*w+.5);
+  I*=(1.-exp(-pow(max(Y-1.,0.)/6.2,2.2)))*exp(-Y/17.)*3.4/(w*w+.45);
   vec3 v=normalize(vec3(x.x*.3*w/(Y+1.),x.y,x.z*.3*w/(Y+1.))+.22*vec3(-x.z,0,x.x)/(R+.3)*Y);
   float r=length(x), f=2./r; v*=.88*max(1.-f,0.)/(1.+f); // no faster than light can climb out
   float g=shift(x,v,p,pt); if(uMode==1) return heat(g)*I*.6;
@@ -211,7 +216,7 @@ vec3 stars(vec3 d,float N,float dens,float seed){
   if(abs(length(c)-N)>.5) return vec3(0);
   vec3 e=normalize(c)-d; float u=dot(e,Jx),v=dot(e,Jy);
   vec2 k=vec2(jC*u-jB*v,jA*v-jB*u)/jD; float d2=dot(k,k);
-  float b=pow(h.y,11.)*40.+.5, s=.58+.5*smoothstep(14.,40.,b);
+  float b=pow(h.y,12.)*34.+.40, s=.50+.42*smoothstep(14.,40.,b);
   float I=b*(exp(-d2/(s*s))+.0025*b/(1.+d2*.35)*exp(-d2*.012));
   return planck(mix(3.0,16.,h.z*h.z))*I*jMag; }
 
@@ -225,7 +230,7 @@ vec3 sky(vec3 d,float g){
   float lum=dot(n,vec3(.33));
   vec3 c=n*2.1;
   if(uMode==3) return c*.05;
-  c+=stars(d,30.,.055,0.)+stars(d,75.,.05+lum*1.2,13.)*.32+stars(d,170.,.08+lum*3.,29.)*.13;
+  c+=stars(d,30.,.045,0.)+stars(d,150.,.07+lum*3.2,29.)*.26;
   if(uMode==1) return c*.25;
   float s=clamp(log2(g),-2.,2.);
   c*=mix(vec3(1),s>0.?vec3(.62,.85,1.35):vec3(1.3,.75,.45),min(abs(s),1.));
@@ -267,7 +272,7 @@ void main(){
 #endif
     float p2=dot(p,p);
     if((uInside<.5 && r<uRh*1.004) || r<.12 || p2>2500.) break;
-    float h=uK*r*(1.+.014*r)/length(dx);
+    float h=uK*r*(1.+.045*r)/length(dx);
     h=min(h,.3*sqrt(p2/max(dot(dp,dp),1e-12)));
     if(i==0) h*=.4+.6*dz;
     geo(x-.5*h*dx,p-.5*h*dp,pt,dx2,dp2,r1,dt);
@@ -284,11 +289,11 @@ void main(){
 #endif
     float R=min(length(x.xz),length(x1.xz));
     if(R<24. && uMode!=2){
-      float hd=.036*R+.045, Y=max(hd*2.,uStream>.001?.8:0.), dy=x1.y-x.y, t0=0.,t1=1.;
+      float hd=.036*R+.045, Y=max(hd*1.75,uStream>.001?.8:0.), dy=x1.y-x.y, t0=0.,t1=1.;
       if(abs(dy)>1e-5){ float ta=(-Y-x.y)/dy,tb=(Y-x.y)/dy; t0=max(0.,min(ta,tb)); t1=min(1.,max(ta,tb)); }
       else if(abs(x.y)>Y) t1=-1.;
       if(t1>t0){
-        float ds=(t1-t0)*length(x1-x); int N=int(clamp(ds/(hd*.7)+1.,1.,7.)); float d=ds/float(N);
+        float ds=(t1-t0)*length(x1-x); int N=int(clamp(ds/(hd*.95)+.6,1.,uStream>.001?6.:5.)); float d=ds/float(N);
         for(int j=0;j<N;j++){ float t=mix(t0,t1,(float(j)+dz)/float(N)); vec3 em; float sg;
           medium(mix(x,x1,t),mix(p,p1,t),pt,hd,em,sg);
           float a=1.-exp(-sg*d); col+=T*em*a; T*=1.-a; }
@@ -337,14 +342,19 @@ const FINAL_FS = HEAD + `in vec2 uv; out vec4 o; uniform sampler2D tC,tB,tE; uni
 vec3 aces(vec3 v){ v=mat3(.59719,.07600,.02840,.35458,.90834,.13383,.04823,.01566,.83777)*v;
   v=(v*(v+.0245786)-.000090537)/(v*(.983729*v+.4329510)+.238081);
   return clamp(mat3(1.60475,-.10208,-.00327,-.53108,1.10813,-.07276,-.07367,-.00605,1.07602)*v,0.,1.); }
-void main(){ vec2 d=uv-.5; float q=dot(d,d); vec2 k=d*q*.006, e=1./vec2(textureSize(tC,0));
-  vec3 c=vec3(textureLod(tC,uv-k,0.).r,textureLod(tC,uv,0.).g,textureLod(tC,uv+k,0.).b);
-  vec3 bl=(textureLod(tC,uv+vec2(e.x,0),0.).rgb+textureLod(tC,uv-vec2(e.x,0),0.).rgb+textureLod(tC,uv+vec2(0,e.y),0.).rgb+textureLod(tC,uv-vec2(0,e.y),0.).rgb)*.25;
-  c=max(c+(c-bl)*.35*min(1.,1./(.2+max(c.r,c.g))),0.);
+vec3 T(vec2 p){ return max(textureLod(tC,p,0.).rgb,0.); }
+vec3 crisp(vec2 p,vec2 e){ vec2 s=p/e, c=floor(s-.5)+.5, f=s-c; vec2 w0=f*(-.5+f*(1.-.5*f)), w1=1.+f*f*(-2.5+1.5*f), w2=f*(.5+f*(2.-1.5*f)), w3=f*f*(-.5+.5*f), w=w1+w2;
+  vec2 a=(c-1.)*e, b=(c+w2/w)*e, g=(c+2.)*e; vec4 r=vec4(T(vec2(b.x,a.y)),1)*(w.x*w0.y)+vec4(T(vec2(a.x,b.y)),1)*(w0.x*w.y)+vec4(T(b),1)*(w.x*w.y)+vec4(T(vec2(g.x,b.y)),1)*(w3.x*w.y)+vec4(T(vec2(b.x,g.y)),1)*(w.x*w3.y);
+  return max(r.rgb/r.a,0.); }
+void main(){ vec2 d=uv-.5; float q=dot(d,d); vec2 k=d*q*.004, e=1./vec2(textureSize(tC,0));
+  vec3 c0=T(uv), n1=T(uv+vec2(e.x,0)), n2=T(uv-vec2(e.x,0)), n3=T(uv+vec2(0,e.y)), n4=T(uv-vec2(0,e.y));
+  vec3 lo=min(c0,min(min(n1,n2),min(n3,n4))), hi=max(c0,max(max(n1,n2),max(n3,n4))), c=crisp(uv,e);
+  c+=vec3(T(uv-k).r-c0.r,0,T(uv+k).b-c0.b);
+  c=clamp(c+(c-(n1+n2+n3+n4)*.25)*.75,lo*.86,hi*1.10);
   c+=textureLod(tB,uv,0.).rgb*uBloom;
   float lum=0.; for(int y=0;y<3;y++)for(int x=0;x<3;x++) lum+=dot(textureLod(tE,vec2(x,y)*.4+.1,0.).rgb,vec3(.3,.5,.2))/9.;
   c*=mix(1.,min(1.15,.17/(lum+.04)),uAuto);
-  c*=1.-q*.85; c=aces(c*1.05); c=pow(c,vec3(1./2.2));
+  c*=1.-q*.85; { float L=max(c.r,max(c.g,c.b)); c*=1./(1.+max(L-.45,0.)*.42); } c=aces(c*1.05); c=pow(c,vec3(1./2.2));
   if(uScope>.001){ /* the same light, through a telescope as wide as the Earth */
     float g=0.,w=0.; for(int i=0;i<64;i++){ float r=sqrt((float(i)+.5)/64.)*2.3,a=float(i)*2.39996; vec2 k=r*uSig*uScope*vec2(cos(a)/uAsp,sin(a));
       float e=exp(-.5*r*r); vec3 s=textureLod(tB,uv+k,0.).rgb; g+=e*dot(s,vec3(.5,.35,.15)); w+=e; }

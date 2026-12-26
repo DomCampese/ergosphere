@@ -281,7 +281,7 @@ function render(){
   still=key===prevKey?still+1:0; prevKey=key; frameN++;
   const moving=still<2; to(rt[0]); trace(cam,W,Hh,frameN%16+1,frameN); tri();
   const cu=rt[1+frameN%2], hi=rt[1+(frameN+1)%2];
-  bind(0,rt[0].t); bind(1,hi.t); to(cu); P.taa.use().set({tCur:0,tHist:1,uMix:frameN<3?1:merge?.5:world?.3:moving?.34:.16,uSoft:world?.12:moving||merge?.0:.35}); tri();
+  bind(0,rt[0].t); bind(1,hi.t); to(cu); P.taa.use().set({tCur:0,tHist:1,uMix:frameN<3?1:merge?.5:world?.3:moving?.24:.14,uSoft:world?.12:moving||merge?.0:.35}); tri();
   blur(cu,S.scope>.001);
   if (frameN%45===20){ const src=bloom[bloom.length-1], n=src.w*src.h, px4=new Float32Array(n*4); to(src); gl.readPixels(0,0,src.w,src.h,gl.RGBA,gl.FLOAT,px4); let t=0; for(let i=3;i<px4.length;i+=4) t+=px4[i]; lastSteps=t/n*256; }
   present(cu,cam);
