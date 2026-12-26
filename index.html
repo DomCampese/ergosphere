@@ -112,6 +112,9 @@ body.falling .hide,body.idle .fade{opacity:0;pointer-events:none}body.falling .h
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;animation:none!important}}
 .worm:not(.film) #stop span:nth-child(2){display:none!important}#stop span:nth-child(3),.world:not(.worm) #stop span:nth-child(3){display:none!important}.worm:not(.film) #stop span:nth-child(3){display:inline!important}
 @media(max-width:899px){.act{font-size:12.5px;letter-spacing:-.01em}}@media(min-width:900px) and (max-width:1180px){.act{padding:0 9px;gap:6px;font-size:14px}.go.main{padding:0 16px}.ic{width:38px}}
+/* every mode stays in sight: two rows of buttons whenever one row will not hold them */
+@media(max-width:899px){.acts{grid-auto-flow:row;grid-auto-columns:auto;grid-template-columns:repeat(4,minmax(0,1fr));overflow:visible}.act{min-height:54px}.sheet{bottom:calc(var(--b) + 226px);max-height:min(62vh,calc(100vh - 300px))}}
+@media(min-width:900px) and (max-width:1239px){.bar{display:grid;grid-template-columns:auto 1fr}.acts{grid-row:1;grid-column:1/-1;overflow:visible;justify-content:space-between}.go.main{order:0}.ics{border:0;justify-content:flex-end}.sheet{bottom:178px;max-height:calc(100vh - 210px)}}
 </style>
 </head>
 <body>
@@ -149,7 +152,7 @@ body.falling .hide,body.idle .fade{opacity:0;pointer-events:none}body.falling .h
  <p>It is plain WebGL2 and JavaScript, with no libraries, images, video or audio files. The music is synthesised as you listen. Keys: T film, F fall, S star, M collide, W world, L bend light, H wormhole, G fly, P picture. In flight: W A S D thrust, R and C up and down, Q and E roll, Shift boost, Space holds an orbit, Esc leaves.</p>
 </section>
 <div id="cut" aria-hidden="true"></div>
-<div id="title" aria-hidden="true"><p class="big">Ergosphere</p><p>Three minutes at the edge of a black hole</p></div>
+<div id="title" aria-hidden="true"><p class="big">Ergosphere</p><p>Four minutes at the edge of a black hole</p></div>
 <button class="go" id="stop"><span>Take the controls</span><span>Leave this world</span><span>Return to the black hole</span></button><p id="dev" role="status"></p>
 <section id="flyUI" hidden aria-label="Ship controls">
  <canvas id="flyHud" aria-hidden="true"></canvas>

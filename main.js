@@ -248,6 +248,7 @@ const SHOTS=[
   wait(t){ if (!world) return 0; const z=swellAt(world.t)[0]; // follow the wave itself, whatever its timing
     if (!tour.k&&t>6.6&&z<1300&&z>0){ tour.k=1; say('That is not a mountain.',4200); } if (tour.k===1&&z<0){ tour.k=2; tour.e=t+9; }
     S.yaw=.10*Math.sin(t*.13); S.pitch=.045*Math.sin(t*.25); return (tour.e||44)-t; }, off(){ endWorld(); }},
+ {d:0,  dip:true, on(){ startWorm(); if (!world) next(); }, wait(t){ return world?26-t:0; }, off(){ endWorld(); }},
  {d:8,  dip:true, a:{az:5.0,el:.34,dist:31}, b:{az:5.35,el:.24,dist:24}, lines:[[1.2,'There is one place left to go.',4.6]]},
  {d:1e9,on(){ endTour(true); document.body.classList.add('filmed'); startFall(); }}];
 const curtain=on=>$('cut').classList.toggle('on',on);
