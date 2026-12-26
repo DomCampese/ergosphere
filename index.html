@@ -107,7 +107,7 @@ body.falling .hide,body.idle .fade{opacity:0;pointer-events:none}body.falling .h
 #lp .o dd{color:#8cc0ff}#lp .k dd{color:#ff7a52}#lp .n dd{color:#ffcf86}#lp .go{margin-left:auto;align-self:center;min-height:44px}
 #lp .two{display:grid;grid-template-columns:1fr 1fr;gap:18px}#lp label{font-size:14px}#lp output{float:right;color:var(--hot)}#lp input{display:block;width:100%;height:32px;margin:0;accent-color:var(--hot)}
 .acts{overflow-x:auto;scrollbar-width:none}@media(max-width:899px){.acts{grid-template-columns:none;grid-auto-flow:column;grid-auto-columns:minmax(74px,1fr)}.act{font-size:12.5px}}
-@media(min-width:900px){#lp{left:32px;bottom:28px}.bar{max-width:100%}}@media(min-width:900px) and (max-width:1160px){.act{gap:6px;padding:0 9px;font-size:14px}.go.main{padding:0 16px}.ic{width:38px}}
+@media(min-width:900px){#lp{left:32px;bottom:28px}.bar{max-width:100%}.go.main,.ics,.act{flex:none}.acts{flex:0 1 auto}}@media(min-width:900px) and (max-width:1160px){.act{gap:6px;padding:0 9px;font-size:14px}.go.main{padding:0 16px}.ic{width:38px}}
 @media(max-height:460px){header p{display:none}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;animation:none!important}}
 .worm:not(.film) #stop span:nth-child(2){display:none!important}#stop span:nth-child(3),.world:not(.worm) #stop span:nth-child(3){display:none!important}.worm:not(.film) #stop span:nth-child(3){display:inline!important}
@@ -140,7 +140,7 @@ body.falling .hide,body.idle .fade{opacity:0;pointer-events:none}body.falling .h
  <p>Fly, and your ship obeys the same equations as a real one would: gravity, thrust, slowed clocks and the squeezed, blue-tinted view ahead are all computed. The engine is invented. For a hole of 10 million Suns it would press you with thousands of g, and the gas does not slow you down.</p>
  <p>The disk's flares, spiral arms and dark lanes are modelled on real ones, not simulated. They do move at the true orbital speeds, and their light is bent and shifted like the rest.</p>
  <p>The wormhole uses the 1973 Ellis solution, and the light you see is traced through its throat. Wormholes are allowed on paper, but nobody has ever observed one, and holding one open would take exotic matter. The galaxy, sun and ringed planet on the far side are invented.</p>
- <p>Feed it a star, and up to 50,000 bits of gas each fall along their own path. Tides pull them into a stream. The pull is real, but the drag that settles the gas is a simplification, and the star has no gravity of its own.</p>
+ <p>Feed it a star, and up to 50,000 bits of gas each fall along their own path. The star keeps its shape until tides pull it apart, then the gas runs out in streams. The stretching follows the real tides, but the star's size, surface and colour are chosen for looks. The pull is real, but the drag that settles the gas is a simplification, and the star has no gravity of its own.</p>
  <p>The Milky Way, nebulae and galaxies in the background are invented, but the way gravity bends them is computed.</p>
  <p>The view during the fall is ray traced, including the look back. The light trails, boosted colour and the closing ring at the very end are artistic.</p>
  <p>The picture is finished like cinema film: glow, a faint lens streak, grain and colour grading are added for looks.</p>
