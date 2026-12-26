@@ -2,7 +2,7 @@
 
 A spinning black hole, ray traced live in your browser: https://domcampese.github.io/ergosphere/
 
-Drag to orbit, pinch or scroll to zoom, feed it a star, collide two, or fall in. Or press **Play the film** for a two-minute guided tour.
+Drag to orbit, pinch or scroll to zoom, feed it a star, collide two, or fall in. Or press **Play the film** for a three-minute guided tour with its own synthesised score.
 
 - **Curved light.** Each pixel integrates a null geodesic through the Kerr metric in Kerr-Schild coordinates, using Hamilton's equations with analytic gradients and a midpoint integrator.
 - **A camera that obeys relativity.** The view is built from an orthonormal frame carried by the observer, so aberration and Doppler shift come from the maths. The coordinates stay regular at the horizon, so you can cross it.
