@@ -96,6 +96,9 @@ const TRACE_FS = HEAD + GEO + HASH + `
 out vec4 o;
 uniform vec2 uRes,uTan,uJit; uniform vec3 uCam; uniform vec4 uE0,uE1,uE2,uE3;
 uniform float uRh,uRin,uRout,uTemp,uTime,uK,uFar,uPix,uFrame,uInside,uBeam,uDisk,uStream,uJet,uErgo,uMini,uOm,uGW,uRadio,uBall; uniform int uSteps,uMode;
+#ifdef RAY
+uniform sampler2D tPlane;
+#endif
 #ifdef BIN
 uniform vec2 uW[50];
 #endif
@@ -305,6 +308,9 @@ void main(){
     if(i==0) h*=.4+.6*dz;
     geo(x-.5*h*dx,p-.5*h*dp,pt,dx2,dp2,r1,dt);
     vec3 x1=x-h*dx2, p1=p-h*dp2;
+#ifdef RAY
+    if(x.y*x1.y<0.){ vec2 q=mix(x.xz,x1.xz,x.y/(x.y-x1.y)); if(max(abs(q.x),abs(q.y))<24.) col+=T*textureLod(tPlane,q/48.+.5,0.).rgb; }
+#endif
 #ifdef BIN
     /* gravitational waves: a retarded, rotating quadrupole nudges each ray (strength exaggerated) */
     float R1=length(x1); if(R1<48. && R1>1.5){ int k=int(R1); float fr=fract(R1); vec2 W=mix(uW[k],uW[k+1],fr), dW=uW[k+1]-uW[k];
