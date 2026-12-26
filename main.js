@@ -179,8 +179,9 @@ function startWorld(){
 function endWorld(){ if (!world) return; S.dist=S.tDist=HOME.dist; S.el=HOME.el; world=null; S.yaw=S.pitch=0; S.fade=0; S.touched=clock; document.body.classList.remove('world'); still=0; }
 /* one tall swell every 46 seconds; you float, so it lifts you */
 function swellAt(t){ const c=(t+8)%46, z=2300-c*92; return [z, 105*ease(clamp(c/12,0,1))*ease(clamp((46-c)/5,0,1)), 210, 0]; }
-function stepWorld(dt){ const w=world; w.t+=dt; S.az+=dt*.006; const [z,h,W]=swellAt(w.t), d=(0-z)/W, y=h*Math.exp(-d*d*(d<0?2.2:.8));
-  const x=1.5*Math.sin(w.t*.75)+Math.sin(w.t*.95+1.3), to=y+x*.6+5; w.eye=Math.max(mix(w.eye,to,1-Math.exp(-dt*5)),y+x+2.6); }
+const swellY=(z,h,W)=>{ const d=-z/W; return h*Math.exp(-Math.pow(Math.abs(d),1.6)*(d<0?2.6:.9)); };
+function stepWorld(dt){ const w=world; w.t+=dt; S.az+=dt*.006; const [z,h,W]=swellAt(w.t), y=swellY(z,h,W);
+  const x=1.35*Math.sin(w.t*.75)+.9*Math.sin(w.t*.95+1.3), to=y+x*.6+5; w.eye=Math.max(mix(w.eye,to,1-Math.exp(-dt*5)),y+x+2.6); }
 
 /* ---------- the film ---------- */
 const SHOTS=[
