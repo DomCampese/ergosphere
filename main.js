@@ -87,13 +87,13 @@ const vao = buf.map(b=>{ const v=gl.createVertexArray(); gl.bindVertexArray(v); 
 gl.bindVertexArray(null); gl.bindBuffer(gl.ARRAY_BUFFER,null);
 const xf = gl.createTransformFeedback(); let cur=0, starAge=-1;
 function feed(){
-  const th=S.az+ (Math.random()<.5?-1:1)*1.15, R=19.5, c=Math.cos(th), s=Math.sin(th), x=[R*c,0,R*s], {f,l}=metric(x);
+  const th=S.az+2.2+Math.random()*.5, R=15.5, c=Math.cos(th), s=Math.sin(th), x=[R*c,0,R*s], {f,l}=metric(x);
   const rh=[c,0,s], ph=[-s,0,c], L=4.45-.95*A, be=L/R; let lo=-1, hi=0;
   for (let i=0;i<50;i++){ const m=(lo+hi)/2, k=m*dot3(l,rh)+be*dot3(l,ph)+1; (m*m+be*be-f*k*k>0)?lo=m:hi=m; }
   const p=rh.map((q,i)=>lo*q+be*ph[i]), d=new Float32Array(NP*4);
-  for (let i=0;i<NP;i++){ const q=Math.sqrt(-Math.log(1-Math.random()*.97))*.48, t=Math.random()*TAU;
+  for (let i=0;i<NP;i++){ const q=Math.sqrt(-Math.log(1-Math.random()*.97))*.6, t=Math.random()*TAU;
     d.set([x[0]+q*Math.cos(t),x[2]+q*Math.sin(t),p[0],p[2]],i*4); }
-  gl.bindBuffer(gl.ARRAY_BUFFER,buf[cur]); gl.bufferSubData(gl.ARRAY_BUFFER,0,d); gl.bindBuffer(gl.ARRAY_BUFFER,null); starAge=0;
+  gl.bindBuffer(gl.ARRAY_BUFFER,buf[cur]); gl.bufferSubData(gl.ARRAY_BUFFER,0,d); gl.bindBuffer(gl.ARRAY_BUFFER,null); starAge=0; S.rise=(S.el<0?-1:1)*Math.max(Math.abs(S.el),.5); S.intro=99; S.tDist=Math.max(S.tDist,25);
 }
 function simulate(dt){
   const n=clamp(Math.ceil(dt/.16),1,8); P.sim.use().set({uA:A,uRh:horizon(A),uDt:dt/n,uDrag:.011});
@@ -102,7 +102,7 @@ function simulate(dt){
     gl.beginTransformFeedback(gl.POINTS); gl.drawArrays(gl.POINTS,0,NP); gl.endTransformFeedback(); gl.bindBufferBase(gl.TRANSFORM_FEEDBACK_BUFFER,0,null); cur=1-cur; }
   gl.bindTransformFeedback(gl.TRANSFORM_FEEDBACK,null); gl.disable(gl.RASTERIZER_DISCARD);
   to(tStream); gl.clearColor(0,0,0,0); gl.clear(gl.COLOR_BUFFER_BIT); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE,gl.ONE);
-  P.splat.use().set({uA:A,uPt:8,uMass:46/NP*8}); gl.bindVertexArray(vao[cur]); gl.drawArrays(gl.POINTS,0,NP); gl.disable(gl.BLEND);
+  P.splat.use().set({uA:A,uPt:8,uMass:120/NP*8}); gl.bindVertexArray(vao[cur]); gl.drawArrays(gl.POINTS,0,NP); gl.disable(gl.BLEND);
 }
 
 /* ---------- state ---------- */
@@ -119,7 +119,7 @@ function resize(){
   let a=W,b=Hh; for (let i=0;i<7&&Math.min(a,b)>7;i++){ a=Math.max(2,a>>1); b=Math.max(2,b>>1); bloom.push(tex(a,b)); }
   still=0;
 }
-px = window.ERGO_PX || (coarse?330e3:620e3); const pxMax=coarse?900e3:2.1e6, pxMin=110e3;
+px = window.ERGO_PX || (coarse?480e3:850e3); const pxMax=coarse?1.2e6:2.4e6, pxMin=110e3;
 addEventListener('resize',resize);
 
 /* ---------- falling ---------- */
@@ -138,10 +138,10 @@ function stepFall(dt){
   for (let i=0;i<n;i++){ const k=deriv(F.x,F.p,-1), m=deriv(F.x.map((c,j)=>c+.5*d*k.dx[j]),F.p.map((c,j)=>c+.5*d*k.dp[j]),-1);
     F.x=F.x.map((c,j)=>c+d*m.dx[j]); F.p=F.p.map((c,j)=>c+d*m.dp[j]); }
   const r=metric(F.x).r;
-  if (F.stage===0&&r<12){ F.stage=1; say('Gas this close is orbiting at nearly half the speed of light.'); }
+  if (F.stage===0&&r<7){ F.stage=1; say('Gas this close is orbiting at more than a third of the speed of light.'); }
   if (F.stage===1&&r<4.2){ F.stage=2; say('The sky is folding up around you.'); }
   if (F.stage===2&&r<a){ F.stage=3; say('That was the event horizon. You felt nothing. Every path now leads inward.',6000); buzz(); }
-  S.white=clamp(1-(r-end)/.16,0,1)*0; S.fade=clamp((r-end)/.22,0,1);
+  S.fade=clamp((r-end)/.22,0,1);
   if (r<=end||!isFinite(r)||F.t>60) finish();
 }
 function finish(){ const sec=fall.tau*4.925e-6*1e7; fall.over=true; $('say').classList.remove('on');
@@ -180,7 +180,7 @@ function render(){
   gl.enable(gl.BLEND); gl.blendFunc(gl.ONE,gl.ONE); P.up.use();
   for (let i=bloom.length-1;i>0;i--){ to(bloom[i-1]); bind(0,bloom[i].t); P.up.set({t:0,uGain:.85}); tri(); }
   gl.disable(gl.BLEND);
-  to(null); bind(0,cu.t); bind(1,bloom[0].t); P.fin.use().set({tC:0,tB:1,uBloom:S.mode?.02:.055,uFade:S.fade,uTime:clock%10,uWhite:S.white}); tri();
+  to(null); bind(0,cu.t); bind(1,bloom[0].t); bind(2,bloom[bloom.length-1].t); P.fin.use().set({tC:0,tB:1,tE:2,uAuto:fall?ease(clamp(fall.t/5,0,1)):0,uBloom:S.mode?.02:.055,uFade:S.fade,uTime:clock%10,uWhite:S.white}); tri();
   return cam;
 }
 const fmt=n=>n>=1e9?(n/1e9).toFixed(1)+' billion/s':n>=1e6?Math.round(n/1e6)+' million/s':'–';
@@ -197,10 +197,11 @@ function advance(dt){
     S.dist+= (S.tDist-S.dist)*(1-Math.exp(-dt*(idle>50||S.intro<6?.95:7)));
     if (idle>50&&S.intro<6) S.el+=(HOME.el-S.el)*(1-Math.exp(-dt*.95));
     if (!calm&&idle>4) S.az+=dt*.022*Math.min(1,(idle-4)/3);
+    if (S.rise){ S.el+=(S.rise-S.el)*(1-Math.exp(-dt*1.1)); if (Math.abs(S.rise-S.el)<.01) S.rise=0; }
     S.az+=S.vAz*dt; S.el=clamp(S.el+S.vEl*dt,-1.45,1.45); const k=Math.exp(-dt*3.2); S.vAz*=k; S.vEl*=k; if (Math.abs(S.vAz)+Math.abs(S.vEl)<1e-3) S.vAz=S.vEl=0;
   }
   if (starAge>=0){ starAge+=dt; simulate(dt*5.5); if (starAge>95) starAge=-1; }
-  $('feed').disabled=starAge>=0&&starAge<9;
+  $('feed').disabled=starAge>=0&&starAge<20;
   document.body.classList.toggle('idle',!fall&&clock-lastUI>14&&$('tune').hidden&&$('info').hidden);
 }
 let lastUI=0, last=0;
@@ -223,7 +224,7 @@ const buzz=()=>{ try{ navigator.vibrate&&navigator.vibrate(60); }catch(e){} };
 
 /* ---------- input ---------- */
 const pts=new Map(); let pinch=0;
-const poke=()=>{ S.touched=clock; lastUI=clock; if (S.intro<6){ S.intro=99; S.tDist=clamp(S.dist,9,60); } };
+const poke=()=>{ S.rise=0; S.touched=clock; lastUI=clock; if (S.intro<6){ S.intro=99; S.tDist=clamp(S.dist,9,60); } };
 addEventListener('pointermove',()=>{ lastUI=clock; }); addEventListener('pointerdown',()=>{ lastUI=clock; }); addEventListener('keydown',()=>{ lastUI=clock; });
 cv.addEventListener('pointerdown',e=>{ cv.setPointerCapture(e.pointerId); pts.set(e.pointerId,[e.clientX,e.clientY]); pinch=0; closeSheets(); if (!fall) poke(); S.vAz=S.vEl=0; });
 cv.addEventListener('pointermove',e=>{ const p=pts.get(e.pointerId); if (!p) return; const dx=e.clientX-p[0], dy=e.clientY-p[1]; p[0]=e.clientX; p[1]=e.clientY;

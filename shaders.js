@@ -112,22 +112,22 @@ void medium(vec3 x, vec3 p, float pt, float hd, out vec3 em, out float sig){
     vec2 n=mix(n0,n1,w);
     vec2 d=mix(textureLod(tNoise,q0*vec3(2,4.3,2)+.37,0.).rg,textureLod(tNoise,q1*vec3(2,4.3,2)+.37,0.).rg,w);
     float m=n.x*.55+d.x*.45, fil=n.y*.5+d.y*.5;
-    float den=pow(smoothstep(.26,.74,m),1.5)*1.7+.06;
-    den*=.45+1.1*pow(fil,2.2);
+    float den=pow(smoothstep(.30,.70,m),1.8)*2.1+.035;
+    den*=.25+2.2*pow(fil,2.6);
     float v=x.y/hd; den*=exp(-v*v*1.4)*edge;
     float pr=pow(uRin/rd,.75)*pow(max(1.-sqrt(uRin*.90/max(rd,uRin*.901)),0.),.25)/.488;
     float g=shift(x,om*vec3(-x.z,0,x.x),p,pt);
     if(uMode==1) em=heat(g)*.55;
     else { float gb=mix(1.,g,uBeam);
-      em=planck(uTemp*pr*gb)*pow(pr,2.1)*pow(gb,3.2)*(.35+1.5*den)*2.5; }
+      em=pow(planck(uTemp*pr*gb),vec3(1.45))*pow(pr,2.3)*pow(gb,3.)*(.12+1.5*den)*2.1; }
     sig=den*5.2/hd*.42; em*=sig;
   }
   if(uStream>.001 && R2<576.){
     vec4 s=textureLod(tStream,x.xz/48.+.5,0.);
     if(s.r>.002){
-      vec3 v=vec3(s.g,0,s.b)/s.r; float hs=.34+.012*rd, vy=x.y/hs;
-      float den=s.r*exp(-vy*vy)*uStream, g=shift(x,v,p,pt), gb=mix(1.,g,uBeam), hot=6.2+22./(rd+1.);
-      vec3 e=uMode==1?heat(g)*.6:planck(hot*gb)*pow(gb,3.)*(2.2+16./rd);
+      vec3 v=vec3(s.g,0,s.b)/s.r; float hs=.42+.012*rd, vy=x.y/hs;
+      float den=s.r*exp(-vy*vy)*uStream, g=shift(x,v,p,pt), gb=mix(1.,g,uBeam), hot=7.5+34./(rd+1.);
+      vec3 e=uMode==1?heat(g)*.6:planck(hot*gb)*pow(gb,3.)*(3.4+22./rd);
       float ss=min(den*1.7,9.); em+=e*ss; sig+=ss; }
   }
   if(sig>0.) em/=sig;
@@ -136,7 +136,7 @@ void medium(vec3 x, vec3 p, float pt, float hd, out vec3 em, out float sig){
 vec3 stars(vec3 d,float N,float dens,float seed){
   vec3 q=d*N, id=floor(q), h=h33(id+seed); if(h.x>dens) return vec3(0);
   vec3 c=id+.5+(h33(id+seed+71.)-.5)*.55;
-  vec3 k=c/length(c); float e=length(d-k), s=max(uPix*1.15,.00075);
+  vec3 k=c/length(c); float e=length(d-k), s=max(uPix*.85,.00065);
   float edge=abs(length(c)-N); if(edge>.5) return vec3(0);
   float b=pow(h.y,7.)*34.+.9; float I=b*exp(-e*e/(s*s))*min(1.,pow(.00125/s,1.4));
   return planck(mix(3.2,15.,h.z*h.z))*I; }
@@ -149,7 +149,7 @@ vec3 sky(vec3 d,float g){
     float ck=mod(floor(th)+floor(ph),2.); return c*(.35+.3*ck)+ln*vec3(1.1); }
   vec3 n=textureLod(tSky,d,0.).rgb; n*=n;
   float lum=dot(n,vec3(.33));
-  vec3 c=n*2.3+stars(d,38.,.20,0.)+stars(d,85.,.10+lum*1.6,13.)*.5;
+  vec3 c=n*2.3+stars(d,38.,.13,0.)+stars(d,85.,.05+lum*1.6,13.)*.45;
   if(uMode==1) return c*.25;
   float s=clamp(log2(g),-2.,2.);
   c*=mix(vec3(1),s>0.?vec3(.62,.85,1.35):vec3(1.3,.75,.45),min(abs(s),1.));
@@ -208,7 +208,7 @@ void main(){ vec2 e=1./vec2(textureSize(t,0)); vec3 s=textureLod(t,uv,0.).rgb*4.
   for(int y=-1;y<=1;y++)for(int x=-1;x<=1;x++) if(x!=0||y!=0) s+=textureLod(t,uv+vec2(x,y)*e,0.).rgb*((x==0||y==0)?2.:1.);
   o=vec4(s/16.*uGain,0); }`;
 
-const FINAL_FS = HEAD + `in vec2 uv; out vec4 o; uniform sampler2D tC,tB; uniform float uBloom,uFade,uTime,uWhite;
+const FINAL_FS = HEAD + `in vec2 uv; out vec4 o; uniform sampler2D tC,tB,tE; uniform float uAuto,uBloom,uFade,uTime,uWhite;
 vec3 aces(vec3 v){ v=mat3(.59719,.07600,.02840,.35458,.90834,.13383,.04823,.01566,.83777)*v;
   v=(v*(v+.0245786)-.000090537)/(v*(.983729*v+.4329510)+.238081);
   return clamp(mat3(1.60475,-.10208,-.00327,-.53108,1.10813,-.07276,-.07367,-.00605,1.07602)*v,0.,1.); }
@@ -217,6 +217,8 @@ void main(){ vec2 d=uv-.5; float q=dot(d,d); vec2 k=d*q*.006, e=1./vec2(textureS
   vec3 bl=(textureLod(tC,uv+vec2(e.x,0),0.).rgb+textureLod(tC,uv-vec2(e.x,0),0.).rgb+textureLod(tC,uv+vec2(0,e.y),0.).rgb+textureLod(tC,uv-vec2(0,e.y),0.).rgb)*.25;
   c=max(c+(c-bl)*.35*min(1.,1./(.2+max(c.r,c.g))),0.);
   c+=textureLod(tB,uv,0.).rgb*uBloom;
+  float lum=0.; for(int y=0;y<3;y++)for(int x=0;x<3;x++) lum+=dot(textureLod(tE,vec2(x,y)*.4+.1,0.).rgb,vec3(.3,.5,.2))/9.;
+  c*=mix(1.,min(1.15,.17/(lum+.04)),uAuto);
   c*=1.-q*.85; c=aces(c*1.05); c=pow(c,vec3(1./2.2));
   c+=(fract(sin(dot(gl_FragCoord.xy+fract(uTime)*91.,vec2(12.9898,78.233)))*43758.5453)-.5)*.018;
   o=vec4(mix(c*uFade,vec3(1),uWhite),1); }`;

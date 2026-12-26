@@ -30,11 +30,11 @@ footer{position:fixed;left:calc(var(--l) + 16px);right:calc(var(--r) + 16px);bot
 footer>*{pointer-events:auto}
 #hud{display:flex;gap:6px 22px;flex-wrap:wrap;margin:0;pointer-events:none;text-shadow:0 0 8px #000,0 0 3px #000;font-size:14px;color:var(--dim);font-variant-numeric:tabular-nums}
 #hud div{display:flex;gap:7px}#hud dt{margin:0}#hud dd{margin:0;color:var(--ink);font-weight:500}
-.bar{display:flex;gap:10px;align-items:center}
-.go{flex:1 1 0;max-width:210px;min-height:52px;border-radius:26px;border:1px solid var(--line);background:var(--panel);font-weight:600;padding:0 14px}
+.bar{display:flex;gap:8px;align-items:center}
+.go{white-space:nowrap;flex:1 1 auto;max-width:210px;min-height:52px;border-radius:26px;border:1px solid var(--line);background:var(--panel);font-weight:600;padding:0 12px}
 .go.main{background:var(--hot);border-color:var(--hot);color:#1c0d02}
 .go:disabled{opacity:.45;cursor:default}
-.ic{flex:none;width:52px;height:52px;border-radius:50%;border:1px solid var(--line);background:var(--panel);display:grid;place-items:center;padding:0}
+.ic{flex:none;width:46px;height:46px;border-radius:50%;border:1px solid var(--line);background:var(--panel);display:grid;place-items:center;padding:0}
 .ic svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 .ic[aria-pressed=true],.ic[aria-expanded=true]{color:var(--hot);border-color:var(--hot)}
 @media(hover:hover){.go:hover:not(:disabled),.ic:hover{border-color:var(--hot)}}
@@ -50,6 +50,7 @@ footer>*{pointer-events:auto}
 .chk{display:flex;gap:12px;align-items:center;min-height:44px;font-size:15px}.chk input{width:22px;height:22px;accent-color:var(--hot);flex:none}
 #say{position:fixed;left:24px;right:24px;top:calc(var(--t) + 15vh);text-align:center;font-size:clamp(18px,4.8vw,25px);line-height:1.35;text-shadow:0 0 18px #000,0 0 5px #000;opacity:0;transition:opacity .8s;pointer-events:none;text-wrap:balance}
 #say.on{opacity:1}
+.falling footer::before{content:'';position:fixed;inset:auto 0 0;height:calc(var(--b) + 110px);background:linear-gradient(#0000,#000b);z-index:-1}.falling #hud{color:var(--ink)}
 #end{position:fixed;inset:0;z-index:4;display:grid;place-content:center;justify-items:center;gap:18px;padding:28px;text-align:center;background:#000}
 #end[hidden]{display:none}#end h2{font-size:clamp(22px,6vw,38px)}#end p{margin:0;max-width:42ch;color:var(--dim)}
 #end .go{flex:none;min-width:180px}
@@ -78,15 +79,15 @@ body.falling .hide,body.idle .fade{opacity:0;pointer-events:none}body.falling .h
  <h2>What you are looking at</h2>
  <p>For each pixel, your graphics chip follows one ray of light backward through the Kerr metric, the 1963 solution for a rotating black hole. It solves Hamilton's equations at every step.</p>
  <p>The hoop above and below the shadow is the far side of the disk. Its light climbs over the hole and bends down to you.</p>
- <p>One side is brighter because that gas is moving toward you at up to half the speed of light.</p>
+ <p>One side is brighter because that gas is racing toward you, at half the speed of light or more near the inner edge.</p>
  <p>Feed it a star, and up to 50,000 bits of gas each fall along their own path. Tides pull them into a stream. The pull is real, but the drag that settles the gas is a simplification, and the star has no gravity of its own.</p>
- <p>Distances are in M, half the width of a non-spinning hole's horizon radius. For a hole of 10 million Suns, 1 M is about 15 million km.</p>
+ <p>Distances are in M, a unit equal to half the horizon radius of a hole that isn't spinning. For a hole of 10 million Suns, 1 M is about 15 million km.</p>
  <p>It is plain WebGL2 and JavaScript, with no libraries, images or video.</p>
 </section>
 <footer class="ui">
  <dl id="hud" class="fade"><div><dt>Distance</dt><dd id="hR">–</dd></div><div><dt id="hTl">Your clock</dt><dd id="hT">–</dd></div><div><dt>Ray steps</dt><dd id="hN">–</dd></div></dl>
  <div class="bar hide fade">
-  <button class="go main" id="fall">Fall in</button><button class="go" id="feed">Feed it a star</button>
+  <button class="go main" id="fall">Fall in</button><button class="go" id="feed">Feed a star</button>
   <button class="ic" id="bTune" aria-label="Controls" aria-expanded="false"><svg viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg></button>
   <button class="ic" id="bSnd" aria-label="Sound" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M4 10v4h4l5 4V6L8 10zM17 9a4 4 0 0 1 0 6"/></svg></button>
   <button class="ic" id="bInfo" aria-label="How it works" aria-expanded="false"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8v.01"/></svg></button>
