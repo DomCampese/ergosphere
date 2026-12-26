@@ -25,7 +25,7 @@ function prog(vs, fs, tf){
         for (let i=0;i<n;i++){ const q = gl.getActiveUniform(p,i); this.u[q.name] = [gl.getUniformLocation(p,q.name),q.type]; } }
       gl.useProgram(p); return this; },
     set(o){ for (const k in o){ const q = this.u[k]; if (!q) continue; const v = o[k], [l,t] = q;
-        if (t===gl.FLOAT) gl.uniform1f(l,v); else if (t===gl.FLOAT_VEC2) gl.uniform2fv(l,v); else if (t===gl.FLOAT_VEC3) gl.uniform3fv(l,v);
+        if (t===gl.FLOAT) v.length?gl.uniform1fv(l,v):gl.uniform1f(l,v); else if (t===gl.FLOAT_VEC2) gl.uniform2fv(l,v); else if (t===gl.FLOAT_VEC3) gl.uniform3fv(l,v);
         else if (t===gl.FLOAT_VEC4) gl.uniform4fv(l,v); else if (t===gl.FLOAT_MAT3) gl.uniformMatrix3fv(l,false,v); else gl.uniform1i(l,v); } return this; } };
 }
 function tex(w,h,filter=gl.LINEAR){
@@ -59,8 +59,8 @@ gl.bindTexture(gl.TEXTURE_CUBE_MAP,tSky); gl.texStorage2D(gl.TEXTURE_CUBE_MAP,1,
 gl.texParameteri(gl.TEXTURE_CUBE_MAP,gl.TEXTURE_MIN_FILTER,gl.LINEAR); gl.texParameteri(gl.TEXTURE_CUBE_MAP,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
 function bakeNoise(){ gl.bindFramebuffer(gl.FRAMEBUFFER,bakeF); gl.viewport(0,0,NX,NY); P.noise.use();
   for (let z=0;z<NZ;z++){ gl.framebufferTextureLayer(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,tNoise,0,z); P.noise.set({uZ:(z+.5)/NZ}); tri(); } }
-function bakeSky(i){ gl.bindFramebuffer(gl.FRAMEBUFFER,bakeF); gl.viewport(0,0,SKY,SKY);
-  gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_CUBE_MAP_POSITIVE_X+i,tSky,0); P.sky.use().set({uFace:i}); tri(); }
+function bakeSky(i,k){ gl.bindFramebuffer(gl.FRAMEBUFFER,bakeF); gl.viewport(0,0,SKY,SKY); const h=SKY/2; gl.enable(gl.SCISSOR_TEST); gl.scissor((k&1)*h,(k>>1)*h,h,h); // quarter faces keep each job short
+  gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_CUBE_MAP_POSITIVE_X+i,tSky,0); P.sky.use().set({uFace:i,uSky:SKY}); tri(); gl.disable(gl.SCISSOR_TEST); }
 
 /* ---------- Kerr geometry on the CPU (mirrors the shader) ---------- */
 let A = .9;
@@ -136,8 +136,19 @@ function resize(){
   const s=Math.min(1,Math.sqrt(px/(w*h))), nw=Math.max(16,Math.round(w*s)), nh=Math.max(16,Math.round(h*s));
   if (nw===W&&nh===Hh) return; scale=s; allocate(nw,nh);
 }
+/* maps of where each pixel's light came from: this frame's and last frame's */
+const precise=!!gl.getExtension('EXT_color_buffer_float'); let maps=[], mapOK=false, lastJit=[0,0], lastTime=0;
+function allocMaps(){ maps.forEach(m=>{ gl.deleteTexture(m.t); gl.deleteFramebuffer(m.f); }); maps=[]; mapOK=false; if (!precise||busy) return;
+  for (let i=0;i<2;i++){ const t=gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D,t); gl.texStorage2D(gl.TEXTURE_2D,1,gl.RGBA32F,W,Hh);
+    for (const k of [gl.TEXTURE_MIN_FILTER,gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D,k,gl.NEAREST);
+    const f=gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER,f); gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,rt[0].t,0); gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT1,gl.TEXTURE_2D,t,0);
+    gl.drawBuffers([gl.COLOR_ATTACHMENT0,gl.COLOR_ATTACHMENT1]); maps.push({t,f,w:W,h:Hh});
+    if (gl.checkFramebufferStatus(gl.FRAMEBUFFER)!==gl.FRAMEBUFFER_COMPLETE){ maps.forEach(m=>{ gl.deleteTexture(m.t); gl.deleteFramebuffer(m.f); }); maps=[]; return; } } }
 function allocate(nw,nh){
-  W=nw; Hh=nh; rt.forEach(drop); bloom.forEach(drop); rt=[tex(W,Hh,gl.NEAREST),tex(W,Hh),tex(W,Hh)]; bloom=[];
+  const old=!busy&&frameN>3&&rt.length===3?rt:null, ow=W, oh=Hh; // carry the picture across a change of resolution, so nothing flashes
+  W=nw; Hh=nh; if (!old) rt.forEach(drop); bloom.forEach(drop); rt=[tex(W,Hh,gl.NEAREST),tex(W,Hh),tex(W,Hh)];
+  if (old){ const k=1+frameN%2; gl.bindFramebuffer(gl.READ_FRAMEBUFFER,old[k].f); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER,rt[k].f); gl.blitFramebuffer(0,0,ow,oh,0,0,W,Hh,gl.COLOR_BUFFER_BIT,gl.LINEAR); gl.bindFramebuffer(gl.FRAMEBUFFER,null); old.forEach(drop); }
+  allocMaps(); bloom=[];
   let a=W,b=Hh; for (let i=0;i<7&&Math.min(a,b)>7;i++){ a=Math.max(2,a>>1); b=Math.max(2,b>>1); bloom.push(tex(a,b)); }
   still=0;
 }
@@ -153,15 +164,20 @@ function setSpin(v){ $('spin').value=v; sync(); }
 function startMerge(){
   if (merge||fall||!binReady()) return; endWorld(); closeSheets(); starAge=-1; S.rise=0; S.intro=99; S.fade=0; S.vAz=S.vEl=0; setMode(0); setScope(false); setErgo(false);
   S.dist=S.tDist=36; S.el=.42; setSpin(0);
-  merge={d:8.6,ph:0,om:0,t:0,tm:-1,amp:0,hist:[],acc:0,cav:13,wave:[],stage:0}; for (let i=0;i<WN*2+4;i++) merge.hist.push([0,0]);
+  merge={d:8.6,ph:0,om:0,t:0,tm:-1,amp:0,hist:[],acc:0,cav:13,wave:[],stage:0,born:clock}; for (let i=0;i<WN*2+4;i++) merge.hist.push([0,0]);
   document.body.classList.add('merging'); say('Two black holes, 36 and 29 times the mass of the Sun, locked in orbit.',6000);
 }
+/* the camera closes in with them, then backs away; touching the view hands it over */
+function mergeCam(dt){ const m=merge; if (S.touched>m.born) return; const since=m.tm<0?0:m.t-m.tm, k=ease(clamp((8.6-m.d)/6.4,0,1)), out=ease(clamp((since-3)/42,0,1));
+  S.dist=S.tDist=mix(mix(34,20,k),28,out); S.el=mix(mix(.40,.62,k),.40,out); if (!tour&&!calm) S.az+=dt*.035; }
 function stepMerge(dt){
-  const m=merge, slow=ease(clamp((m.d-2.2)/3.5,0,1)), rate=mix(7.5,21,slow)*(m.tm<0?1:mix(1,1.7,clamp((m.t-m.tm)/50,0,1)));
+  // the clock slows as they close, so the last orbits and the ringing can be seen
+  const m=merge, slow=ease(clamp((m.d-2)/4.6,0,1)), rate=mix(4.6,21,slow)*(m.tm<0?1:mix(1,2.8,ease(clamp((m.t-m.tm-8)/40,0,1))));
+  mergeCam(dt);
   let T=dt*rate; S.time+=T*.8; m.rate=rate; const n=Math.max(1,Math.ceil(T/.1)), h=T/n;
   for (let i=0;i<n;i++){
     m.t+=h; m.om=Math.min(Math.pow(m.d,-1.5),QNM/2);
-    m.d-=h*Math.min(12.8*M1*M2/(m.d**3), .17*m.d); m.ph+=m.om*h;
+    m.d-=h*Math.min(12.8*M1*M2/(m.d**3), (m.d>1.1?.17:1/DAMP)*m.d); m.ph+=m.om*h;
     if (m.tm<0&&m.d<1.9){ m.tm=m.t; m.peak=1/m.d; buzz(); }
     m.amp=m.tm<0?1/m.d:m.peak*Math.exp(-(m.t-m.tm)/DAMP);
     m.amp*=Math.min(1,m.t/30); m.acc+=h;
@@ -191,12 +207,26 @@ function startWorld(){
   world={t:0,eye:4,dist:S.dist,el:S.el}; S.dist=S.tDist=29; S.el=.17; S.yaw=S.pitch=0; S.fade=0; S.jet=S.jets; document.body.classList.add('world');
   if (!tour) say('An ocean, on a world in orbit. Drag to look around.',5200);
 }
-function endWorld(){ if (!world) return; S.dist=S.tDist=HOME.dist; S.el=HOME.el; world=null; S.yaw=S.pitch=0; S.fade=0; S.touched=clock; document.body.classList.remove('world'); still=0; }
+function endWorld(){ if (!world) return; if (world.worm) $('say').classList.remove('on'); S.dist=S.tDist=HOME.dist; S.el=HOME.el; world=null; S.yaw=S.pitch=0; S.fade=0; S.touched=clock; document.body.classList.remove('world','worm'); still=0; }
 /* one tall swell every 46 seconds; you float, so it lifts you */
 function swellAt(t){ const c=(t+8)%46, z=2300-c*92; return [z, 105*ease(clamp(c/12,0,1))*ease(clamp((46-c)/5,0,1)), 210, 0]; }
 const swellY=(z,h,W)=>{ const d=-z/W; return h*Math.exp(-Math.pow(Math.abs(d),1.6)*(d<0?2.6:.9)); };
-function stepWorld(dt){ const w=world; w.t+=dt; S.az+=dt*.006; const [z,h,W]=swellAt(w.t), y=swellY(z,h,W);
+function stepWorld(dt){ if (world.worm) return stepWorm(dt); const w=world; w.t+=dt; S.az+=dt*.006; const [z,h,W]=swellAt(w.t), y=swellY(z,h,W);
   const x=1.35*Math.sin(w.t*.75)+.9*Math.sin(w.t*.95+1.3), to=y+x*.6+5; w.eye=Math.max(mix(w.eye,to,1-Math.exp(-dt*5)),y+x+2.6); }
+
+/* ---------- the wormhole (wormhole.js) ---------- */
+let wormProg=null, farSky=null; const wormP=()=>wormProg||(wormProg={sky:prog(FULL_VS,WORM.SKY),fly:prog(FULL_VS,WORM.FS),done(){ return this.sky.done()&&this.fly.done(); }});
+function bakeFar(){ if (farSky) return; farSky=gl.createTexture(); gl.bindTexture(gl.TEXTURE_CUBE_MAP,farSky); gl.texStorage2D(gl.TEXTURE_CUBE_MAP,1,gl.RGBA8,SKY,SKY);
+  gl.texParameteri(gl.TEXTURE_CUBE_MAP,gl.TEXTURE_MIN_FILTER,gl.LINEAR); gl.texParameteri(gl.TEXTURE_CUBE_MAP,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
+  gl.bindFramebuffer(gl.FRAMEBUFFER,bakeF); gl.viewport(0,0,SKY,SKY); for (let i=0;i<6;i++){ gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_CUBE_MAP_POSITIVE_X+i,farSky,0); wormP().sky.use().set({uFace:i}); tri(); } }
+/* It is a kind of world, so dragging, leaving and the other scenes treat it like the ocean */
+function startWorm(){
+  if (world||fall||busy||!built(wormP)) return; if (merge) endMerge(); closeSheets(); starAge=-1; setMode(0); setScope(false); S.scope=0; setErgo(false); S.ergo=0; S.rise=0; S.intro=99; S.vAz=S.vEl=0;
+  bakeFar(); world={worm:true,t:0,n:0}; S.yaw=S.pitch=0; S.fade=0; frameN=0; document.body.classList.add('world','worm'); }
+function stepWorm(dt){ const w=world; w.t+=dt; const L=WORM.LINES[w.n]; if (L&&w.t>=L[0]){ say(L[1],L[2]*1000); w.n++; } }
+function wormCamera(){ const asp=cv.width/cv.height, v=WORM.view(world.t,S.yaw,S.pitch,asp,clamp((1.15-asp)/.6,0,1)); return {...v,x:[30,0,v.l],r:30,tan:[v.ty*asp,v.ty]}; }
+function traceWorm(cam,w,h,j,n){ bind(0,tNoise,gl.TEXTURE_3D); bind(1,tSky,gl.TEXTURE_CUBE_MAP); bind(2,farSky,gl.TEXTURE_CUBE_MAP);
+  wormP().fly.use().set({uRes:[w,h],uTan:cam.tan,uJit:[halton(j,2)-.5,halton(j,3)-.5],uView:cam.view,uE:cam.E,uT1:cam.T1,uT2:cam.T2,uL:cam.l,uTime:world.t,uPix:2*cam.ty/h,uFrame:n,tNoise:0,tSky:1,tFar:2}); }
 
 /* ---------- the film ---------- */
 /* Each shot: d seconds, a = start position (only after a cut), b = end position, lines = [second, caption, seconds shown].
@@ -242,16 +272,16 @@ function stepTour(dt){ const T=tour, s=SHOTS[T.i], after=SHOTS[T.i+1]; T.t+=dt;
 const say = (t,ms=5200) => { const e=$('say'); e.textContent=t; e.classList.add('on'); clearTimeout(say.t); say.t=setTimeout(()=>e.classList.remove('on'),ms); };
 function orbitPos(){ const c=Math.cos(S.el); return [S.dist*c*Math.cos(S.az),S.dist*Math.sin(S.el),S.dist*c*Math.sin(S.az)]; }
 function startFall(){
-  closeSheets(); if (fall||busy) return; if (merge) endMerge(); endWorld(); setScope(false); S.scope=0; S.intro=99; const el=Math.abs(S.el); if (el<.13) S.el=(S.el<0?-1:1)*.13;
+  built(plungeP); closeSheets(); if (fall||busy) return; if (merge) endMerge(); endWorld(); setScope(false); S.scope=0; S.intro=99; const el=Math.abs(S.el); if (el<.13) S.el=(S.el<0?-1:1)*.13;
   const x=orbitPos(), {f,l}=metric(x), q=Math.sqrt(f)/(1+Math.sqrt(f));
   fall={x,p:l.map(c=>-q*c),t:0,tau:0,stage:0,r:metric(x).r,yaw:0,look:0,mine:true,beat:0,last:0}; S.yaw=S.pitch=0;
   document.body.classList.add('falling'); document.body.classList.remove('idle'); $('hTl').textContent='Elapsed, your clock';
   say('You let go. No engine, only gravity. Drag to look around.');
 }
 function stepFall(dt){
-  const F=fall; if (F.last>0){ document.body.classList.add('last'); F.last+=dt/1.9; S.fade=1; if (F.last>=1) finish(); return; } // the final collapse
+  const F=fall; if (F.last>0){ document.body.classList.add('last'); F.last+=dt/3.2; S.fade=1; if (F.last>=1) finish(); return; } // the final collapse
   const a=horizon(A), end=Math.max(1-Math.sqrt(1-A*A)+.04,.42), r0=metric(F.x).r; F.t+=dt;
-  let d=.150*ease(clamp(F.t/3.5,0,1))*Math.pow(r0,1.5)/1.414*dt*(1-.5*ease(clamp((a*1.15-r0)/.35,0,1))); const n=Math.ceil(d/(.03*r0))+1; d/=n; F.tau+=d*n;
+  let d=.150*ease(clamp(F.t/3.5,0,1))*Math.pow(r0,1.5)/1.414*dt*(1-.64*ease(clamp((a*1.15-r0)/.35,0,1))); const n=Math.ceil(d/(.03*r0))+1; d/=n; F.tau+=d*n;
   for (let i=0;i<n;i++){ const k=deriv(F.x,F.p,-1), m=deriv(F.x.map((c,j)=>c+.5*d*k.dx[j]),F.p.map((c,j)=>c+.5*d*k.dp[j]),-1);
     F.x=F.x.map((c,j)=>c+d*m.dx[j]); F.p=F.p.map((c,j)=>c+d*m.dp[j]); }
   const r=F.r=metric(F.x).r;
@@ -266,20 +296,32 @@ function stepFall(dt){
   S.fade=1;
   if (!isFinite(r)||F.t>60) finish(); else if (r<=end){ F.last=1e-3; $('say').classList.remove('on'); }
 }
-function finish(){ const sec=fall.tau*4.925e-6*1e7; fall.over=true; $('say').classList.remove('on');
+function finish(){ plT.forEach(drop); plT=[]; const sec=fall.tau*4.925e-6*1e7; fall.over=true; $('say').classList.remove('on');
   $('endT').textContent=`Around a black hole of 10 million Suns, that fall would last ${sec<120?Math.round(sec)+' seconds':(sec/60).toFixed(0)+' minutes'} on your own watch. Someone far away would never see you cross.`;
   $('end').hidden=false; $('back').focus(); }
 function reset(){ fall=null; setErgo(false); S.fade=0; S.dist=58; S.el=.5; S.tDist=HOME.dist; S.intro=0; S.touched=-99; $('end').hidden=true; document.body.classList.remove('falling','last'); $('hTl').textContent='Your clock'; still=0; }
 
+/* light trails and the final collapse, drawn between the ray tracer and the grade */
+const plungeP=(()=>{ let p; return ()=>p||(p=prog(FULL_VS,PLUNGE_FS)); })(); let plT=[];
+function plunge(src){
+  const F=fall, a=horizon(A), k=clamp((a*1.25-F.r)/(a*1.25-.5),0,1); if (k<=0||!built(plungeP)) return src;
+  if (!plT[0]||plT[0].w!==src.w||plT[0].h!==src.h){ plT.forEach(drop); plT=[tex(src.w,src.h),tex(src.w,src.h),tex(src.w,src.h)]; }
+  const len=(calm?.12:.16+.95*k*k+.25*F.last)*ease(clamp(k*4,0,1)), R=F.last>0?.78*(1-Math.pow(clamp(F.last/.86,0,1),1.7))+.006:k>.6?mix(1.25,.78,ease((k-.6)/.4)):2;
+  const p=plungeP().use(); p.set({tC:0,uAsp:cv.width/cv.height,uTwist:-.30*A,uSoft:.6+.6*k,uR:R*Math.min(1,cv.width/cv.height*1.15),uLast:F.last});
+  let s=src; [[0,len/11],[1,len],[2,0]].forEach(([g,l],i)=>{ to(plT[i]); bind(0,s.t); p.set({uStage:g,uLen:l}); tri(); s=plT[i]; });
+  return s;
+}
+
 /* ---------- frame ---------- */
 function camera(){
+  if (world&&world.worm) return wormCamera();
   const asp=cv.width/cv.height, tall=clamp((1.15-asp)/.6,0,1);
   let x,F,u,roll=mix(.13,.40,tall), ty=asp>1?.43:mix(.43,.355/asp,tall);
   if (!fall){ x=orbitPos(); F=unit(x.map(c=>-c)); u=[0,0,0,1]; }
   else { x=fall.x; F=unit(x.map(c=>-c)); const w=ease(clamp(fall.t/4,0,1)), {f,l}=metric(x), pt=-1, L=dot3(l,fall.p)-pt;
     const up=[...fall.p.map((c,i)=>c-f*L*l[i]),f*L-pt]; const s=f<.98?1/Math.sqrt(1-f):0;
     u=up.map((c,i)=>c*w+(i===3?s*(1-w):0)); if (w>=1) u=up; ty=mix(ty,Math.max(.85,asp<1?.62/asp:.85),ease(clamp(fall.t/14,0,1))); roll*=1-.7*w;
-    ty=mix(ty,asp>1?1.2:1.75,ease(clamp((3.4-fall.r)/2.1,0,1)))*Math.exp(3.6*fall.last*fall.last);
+    ty=mix(ty,asp>1?1.2:1.75,ease(clamp((3.4-fall.r)/2.1,0,1)))*(1+.35*ease(fall.last));
     if (!calm){ const q=.006*clamp(1.6/fall.r-.4,0,2.2); roll+=q*(Math.sin(clock*13.1)+Math.sin(clock*21.7)); } }
   if (world){ // the planet's own level frame; the shader turns the view inside it
     const R0=unit(cross(F,[0,1,0])), U0=cross(R0,F), c=Math.cos(TILT), s=Math.sin(TILT), R1=R0.map((q,i)=>q*c+U0[i]*s), U1=U0.map((q,i)=>q*c-R0[i]*s), ce=Math.cos(.27), se=Math.sin(.27);
@@ -293,41 +335,57 @@ function camera(){
 }
 const halton=(i,b)=>{ let f=1,r=0; while(i>0){ f/=b; r+=f*(i%b); i=Math.floor(i/b); } return r; };
 const planckRGB=T=>{ const c=[.610,.550,.465].map(l=>(Math.exp(14.388/(l*6.5))-1)/(Math.exp(14.388/(l*T))-1)), m=Math.max(...c); return c.map(q=>Math.pow(q/m,1.15)); };
+/* five flares at a time, each reborn somewhere new; a pure function of time, so stills and film agree */
+const flArr=new Float32Array(20), flZ=new Float32Array(5);
+function flareSet(rin,rout){ const h=n=>{ const q=Math.sin(n*127.1+3.7)*43758.5453; return q-Math.floor(q); };
+  for (let i=0;i<5;i++){ const L=62+i*9, u=S.time/L+i*.37, k=Math.floor(u), age=(u-k)*L, r=rin*1.25+(Math.min(rout*.62,rin+9)-rin*1.25)*Math.pow(h(k*5+i),1.4), e=clamp(age/7,0,1), z=e*e*(3-2*e)*Math.exp(-age/24)*(1-clamp((age-L+10)/10,0,1));
+    flArr.set([h(k*7+i+.5),r,1/(.11*r),age],i*4); flZ[i]=z*(.8+.6*h(k+i*3)); } return flArr; }
 /* uniforms for one traced frame of any size */
 function trace(cam,w,h,j,n){
+  if (world&&world.worm) return traceWorm(cam,w,h,j,n);
   const rh=horizon(A), P0=merge?bin():world?seaP():P.trace;
   bind(0,tNoise,gl.TEXTURE_3D); bind(1,tSky,gl.TEXTURE_CUBE_MAP); bind(2,tStream.t);
   const rin=merge?merge.cav:Math.max(isco(A),S.cav), rout=merge?Math.max(S.rout,23.5):Math.max(S.rout,rin+1,Math.min(23.5,S.cav*1.8)), g=S.scope>.02&&S.mode===0?3:S.mode;
   P0.use().set({uRes:[w,h],uTan:cam.tan,uJit:[halton(j,2)-.5,halton(j,3)-.5],uCam:cam.x,uE0:cam.e[0],uE1:cam.e[1],uE2:cam.e[2],uE3:cam.e[3],
-    uA:A,uRh:merge?1:rh,uRin:rin,uRout:rout,uDisk:S.rout>1?1:0,uTemp:S.temp/1000*(merge?.84:1),uTime:S.time,uK:coarse?.105:.085,uFar:Math.max(42,cam.r*1.15),uPix:2*cam.ty/h,uFrame:n,
+    uA:A,uRh:merge?1:rh,uRin:rin,uRout:rout,uDisk:S.rout>1?1:0,'uFl[0]':flareSet(rin,rout),'uFz[0]':flZ,uTemp:S.temp/1000*(merge?.76:1),uTime:S.time,uK:coarse?.105:.085,uFar:Math.max(42,cam.r*1.15),uPix:2*cam.ty/h,uFrame:n,
     uInside:!merge&&cam.r<rh*1.02?1:0,uBeam:S.beam,uStream:starAge<0?0:clamp((95-starAge)/25,0,1)*gasIn(),uSteps:merge?(coarse?200:270):coarse?170:230,uMode:g,tNoise:0,tSky:1,tStream:2,
     uJet:merge?0:S.jet*(A*A/.81)*clamp(1-3*S.scope,0,1)*(1+(starAge>14?1.6*ease(clamp((starAge-14)/8,0,1))*clamp((80-starAge)/40,0,1):0)),uErgo:S.ergo,uRadio:S.scope,...starUniforms()});
   if (world){ const T=planckRGB(S.temp*.95/1000); P0.set({uView:cam.view,uSwell:swellAt(world.t),uSeaT:world.t,uEye:world.eye,uGlow:T}); }
   if (merge){ const m=merge, c=Math.cos(m.ph)*m.d, z=Math.sin(m.ph)*m.d;
-    P0.set({uB0:[c*M2,0,z*M2,M1],uB1:[-c*M1,0,-z*M1,M2],uMini:S.rout>1?Math.max(.01,Math.min(3.1,.46*m.d))*clamp((m.d-1)/1.2,0,1):0,uOm:m.om,uGW:.16,'uW[0]':waves()}); }
+    P0.set({uB0:[c*M2,0,z*M2,M1],uB1:[-c*M1,0,-z*M1,M2],uMini:S.rout>1?Math.max(.01,Math.min(3.1,.60*m.d))*clamp((m.d-1.2)/.8,0,1):0,uOm:m.om,uGW:.16+.24*(m.tm<0?ease(clamp((3.6-m.d)/1.7,0,1)):clamp((75-m.t+m.tm)/25,0,1)),'uW[0]':waves()}); }
 }
+P.flare=prog(FULL_VS,FLARE_FS); P.adapt=prog(FULL_VS,ADAPT_FS);
+let flare=null, seen=null, seenAt=-1;
 function blur(src,scope){
   P.down.use(); bloom.forEach((b,i)=>{ to(b); bind(0,src.t); P.down.set({t:0,uFirst:i||scope?0:1}); tri(); src=b; });
+  { if (!seen) seen=[tex(1,1,gl.NEAREST),tex(1,1,gl.NEAREST)]; const dt=clamp(clock-seenAt,1/60,9), K=seenAt<0||S.fade<.08?1:1-Math.exp(-dt*(fall?3:1.6)); seenAt=clock; // meter the scene
+    seen.reverse(); to(seen[0]); bind(0,bloom[bloom.length-1].t); bind(1,seen[1].t); P.adapt.use().set({t:0,tP:1,uK:K}); tri(); }
   if (scope) return;
+  if (S.mode===0){ const b=bloom[Math.min(2,bloom.length-1)]; if (!flare||flare.w!==b.w||flare.h!==b.h){ drop(flare); flare=tex(b.w,b.h); }
+    to(flare); bind(0,b.t); P.flare.use().set({t:0,uAsp:b.w/b.h}); tri(); }
   gl.enable(gl.BLEND); gl.blendFunc(gl.ONE,gl.ONE); P.up.use();
   for (let i=bloom.length-1;i>0;i--){ to(bloom[i-1]); bind(0,bloom[i].t); P.up.set({t:0,uGain:.85}); tri(); }
   gl.disable(gl.BLEND);
 }
 function present(cu,cam){ const sc=S.scope>.001;
   to(null); bind(0,cu.t); bind(1,bloom[sc?Math.min(2,bloom.length-1):0].t); bind(2,bloom[bloom.length-1].t);
-  P.fin.use().set({tC:0,tB:1,tE:2,uAuto:fall?ease(clamp(fall.t/5,0,1)):0,uBloom:sc||S.mode?.02:.055,uFade:S.fade,uTime:clock%10,
-    uFall:fall?ease(clamp((9-fall.r)/6,0,1)):0,uTide:fall?clamp(1.1/fall.r-.22,0,1.6)*(1+2*fall.last):0,uFlash:fall&&!calm?ease(clamp((fall.last-.6)/.38,0,1)):0,
+  const lens=!sc&&S.mode===0&&flare; bind(3,lens?flare.t:cu.t); bind(4,seen[0].t);
+  P.fin.use().set({tF:3,tX:4,uFlare:lens?.30:0,uGrain:Math.max(1,cv.height/1100),
+    tC:0,tB:1,tE:2,uAuto:fall?ease(clamp(fall.t/5,0,1)):0,uBloom:sc||S.mode?.02:.047,uFade:S.fade,uTime:clock%10,
+    uFall:fall?ease(clamp((9-fall.r)/6,0,1)):0,uTide:fall?clamp(1.1/fall.r-.22,0,1.6)*(1+.7*fall.last):0,uFlash:0,
     uScope:S.scope,uSig:1.3/(cam.r*2*cam.ty),uAsp:cv.width/cv.height}); tri(); }
 function render(){
   const cam=camera(), key=cam.x.map(c=>c.toFixed(3)).join()+S.yaw.toFixed(3)+S.pitch.toFixed(3);
   still=key===prevKey?still+1:0; prevKey=key; frameN++;
   const at=[...cam.x,S.yaw*20,S.pitch*20], step=render.at?Math.hypot(...at.map((c,i)=>c-render.at[i]))/cam.r:1; render.at=at; const moving=still<2, drift=moving&&step<.0012&&!merge&&!world&&!fall; // slow drift can keep more history
-  to(rt[0]); trace(cam,W,Hh,frameN%16+1,frameN); tri();
+  const j=frameN%16+1, jit=[halton(j,2)-.5,halton(j,3)-.5], now=world&&world.worm?null:maps[frameN%2], was=maps[(frameN+1)%2], re=!!now&&mapOK&&frameN>3&&S.mode!==2;
+  to(now||rt[0]); trace(cam,W,Hh,j,frameN); gpuBegin(); tri(); gpuEnd();
   const cu=rt[1+frameN%2], hi=rt[1+(frameN+1)%2];
-  bind(0,rt[0].t); bind(1,hi.t); to(cu); P.taa.use().set({tCur:0,tHist:1,uMix:frameN<3?1:merge?.5:world?.3:drift?.2:moving?.24:.14,uSoft:world?.12:drift?.22:moving||merge?.0:.35}); tri();
-  blur(cu,S.scope>.001);
+  bind(0,rt[0].t); bind(1,hi.t); if (now){ bind(2,now.t); bind(3,was.t); } to(cu); P.taa.use().set({tCur:0,tHist:1,tSrc:2,tOld:3,uRe:re?1:0,uA:A,uDt:S.time-lastTime,uJd:[lastJit[0]-jit[0],lastJit[1]-jit[1]],uMix:frameN<3?1:merge?.5:world?.3:drift?.2:moving?.24:.14,uSoft:world?.12:drift?.22:moving||merge?.0:.35}); tri();
+  lastJit=jit; lastTime=S.time; mapOK=!!now;
+  const fx=fall?plunge(cu):cu; blur(fx,S.scope>.001);
   if (frameN%45===20){ const src=bloom[bloom.length-1], n=src.w*src.h, px4=new Float32Array(n*4); to(src); gl.readPixels(0,0,src.w,src.h,gl.RGBA,gl.FLOAT,px4); let t=0; for(let i=3;i<px4.length;i+=4) t+=px4[i]; lastSteps=t/n*256; }
-  present(cu,cam);
+  present(fx,cam);
   return cam;
 }
 
@@ -375,14 +433,24 @@ function advance(dt){
     S.az+=S.vAz*dt; S.el=clamp(S.el+S.vEl*dt,-1.45,1.45); const k=Math.exp(-dt*3.2); S.vAz*=k; S.vEl*=k; if (Math.abs(S.vAz)+Math.abs(S.vEl)<1e-3) S.vAz=S.vEl=0;
   }
   if (starAge>=0){ starAge+=dt; simulate(dt*6.5); if (starAge>95) starAge=-1; }
-  $('world').disabled=!!world||!built(seaP); $('feed').disabled=!!merge||(starAge>=0&&starAge<20); $('merge').disabled=!!merge||!binReady();
+  $('world').disabled=!!world||!built(seaP); $('worm').disabled=!!world||!built(wormP); $('feed').disabled=!!merge||(starAge>=0&&starAge<20); $('merge').disabled=!!merge||!binReady();
   document.body.classList.toggle('idle',!fall&&!tour&&!world&&clock-lastUI>14&&$('tune').hidden&&$('info').hidden);
 }
 let lastUI=0, last=0;
-function tune(raw){ fps=mix(fps,1/raw,.06); if (window.ERGO_PX||clock<2.5) return;
+/* Resolution control. Where the browser can time the chip, jump straight to the size that fits; otherwise feel for it. */
+const tq=gl.getExtension('EXT_disjoint_timer_query_webgl2'), gpuQ=[]; let gpuOn=null, gpuMs=0, gpuN=0;
+function gpuBegin(){ if (!tq||busy||window.ERGO_PX||gpuQ.length>3) return; gpuOn=gl.createQuery(); gl.beginQuery(tq.TIME_ELAPSED_EXT,gpuOn); }
+function gpuEnd(){ if (!gpuOn) return; gl.endQuery(tq.TIME_ELAPSED_EXT); gpuQ.push([gpuOn,px]); gpuOn=null; }
+function gpuRead(){ while (gpuQ.length&&gl.getQueryParameter(gpuQ[0][0],gl.QUERY_RESULT_AVAILABLE)){ const [q,p]=gpuQ.shift(), ms=gl.getQueryParameter(q,gl.QUERY_RESULT)/1e6; gl.deleteQuery(q);
+    if (gl.getParameter(tq.GPU_DISJOINT_EXT)||p!==px||!(ms>.05)) continue; gpuMs=gpuN?mix(gpuMs,ms,.15):ms; gpuN++; } }
+function setPx(v){ px=clamp(v,pxMin,pxMax); gpuN=0; slow=quick=0; tune.at=clock; resize(); }
+function tune(raw){ fps=mix(fps,1/raw,.06); if (window.ERGO_PX||busy) return; if (tq) gpuRead();
+  if (clock<.6||clock-(tune.at||0)<.8) return;
   if (raw>.036){ slow++; quick=0; } else if (raw<.0195){ quick++; slow=Math.max(0,slow-1); } else quick=0;
-  if (slow>16&&px>pxMin){ px=Math.max(pxMin,px*.72); tune.cap=px*1.15; slow=0; resize(); }
-  else if (quick>110&&px<Math.min(pxMax,tune.cap||1e9)){ px=Math.min(pxMax,px*1.25); quick=0; resize(); } }
+  if (gpuN>=12){ const k=11.5/gpuMs, room=px<pxMax&&!(tune.cap&&px>=tune.cap*.99); // aim for 11.5 ms of tracing in a 16.7 ms frame
+    if (k<.82&&px>pxMin) return setPx(px*Math.max(k,.35)); if (k>1.45&&room&&slow<4) return setPx(Math.min(px*Math.min(k*.85,2),tune.cap||1e9)); }
+  if (slow>16&&px>pxMin){ tune.cap=px*.95; setPx(px*.72); }
+  else if (!gpuN&&quick>110&&px<Math.min(pxMax,tune.cap||1e9)) setPx(Math.min(px*1.25,tune.cap||1e9)); }
 function loop(t){ requestAnimationFrame(loop); const raw=(t-last)/1000; last=t; if (raw>0&&raw<.5) tune(raw); const dt=clamp(raw,0,.05); if (busy||(fall&&fall.over)) return; advance(dt); hud(render()); audio(); }
 
 /* ---------- sound: a small organ, a big room, and the scene in charge ----------
@@ -442,6 +510,7 @@ function sound(on){ if (on&&!ac){ ac=new (window.AudioContext||window.webkitAudi
 document.addEventListener('visibilitychange',()=>{ if (snd&&snd.on) document.hidden?ac.suspend():ac.resume(); });
 function mood(){ if (fall){ const r=metric(fall.x).r; return {name:'fall',near:clamp((15-r)/13,0,1),cut:fall.over||r<horizon(A)}; }
   if (merge){ const m=merge, since=m.tm<0?-1:m.t-m.tm; return {name:since>30?'after':'merge',f:2*m.om*497,amp:m.amp,hit:m.tm>=0}; } // the true pitch for 65 Suns; the orbit on screen is slowed down
+  if (world&&world.worm) return {name:world.t>15?'scope':'ergo'};
   if (world){ const [z,h,w]=swellAt(world.t); return {name:'sea',swell:clamp(h/100,0,1)*Math.exp(-Math.pow(z/(w*2.2),2))}; }
   return {name:S.scope>.3?'scope':S.ergoOn?'ergo':starAge>=0&&starAge<34?'star':S.dist<17?'skim':'home'}; }
 function audio(){ if (snd&&snd.on) snd.tick(ac.currentTime,mood()); }
@@ -470,23 +539,23 @@ function toggleSound(){ const b=$('bSnd'), on=b.getAttribute('aria-pressed')!=='
 function setMode(m){ S.mode=m; for (const b of $('mode').children) b.setAttribute('aria-pressed',+b.dataset.m===m); }
 function setErgo(v){ S.ergoOn=v; $('ergo').checked=v; }
 function setScope(v){ S.scopeOn=v; $('scope').checked=v; if (v) setMode(0); }
-$('bSnd').onclick=toggleSound; $('merge').onclick=startMerge; $('tour').onclick=startTour; $('bPic').onclick=savePhoto; $('stop').onclick=()=>{ if (tour) endTour(); else endWorld(); }; $('world').onclick=startWorld;
+$('bSnd').onclick=toggleSound; $('merge').onclick=startMerge; $('tour').onclick=startTour; $('bPic').onclick=savePhoto; $('stop').onclick=()=>{ if (tour) endTour(); else endWorld(); }; $('world').onclick=startWorld; $('worm').onclick=startWorm;
 $('ergo').onchange=e=>setErgo(e.target.checked); $('scope').onchange=e=>setScope(e.target.checked);
 $('mode').onclick=e=>{ const m=e.target.dataset.m; if (m===undefined) return; setScope(false); S.scope=0; setMode(+m); };
-addEventListener('keydown',e=>{ if (e.metaKey||e.ctrlKey||e.altKey||e.repeat||e.target.tagName==='INPUT'||busy) return; const k={t:'tour',f:'fall',s:'feed',m:'merge',w:'world',p:'bPic'}[e.key.toLowerCase()];
+addEventListener('keydown',e=>{ if (e.metaKey||e.ctrlKey||e.altKey||e.repeat||e.target.tagName==='INPUT'||busy) return; const k={t:'tour',f:'fall',s:'feed',m:'merge',w:'world',h:'worm',p:'bPic'}[e.key.toLowerCase()];
   if (k&&!fall&&!tour&&!$(k).disabled) $(k).click(); if (e.key==='Escape'){ if (tour) endTour(); else endWorld(); } });
 const sync=()=>{ A=+$('spin').value; S.temp=+$('temp').value; S.rout=+$('disk').value; S.beam=$('beam').checked?1:0; S.jets=$('jets').checked?1:0;
   $('oS').textContent=Math.round(A*100)+'% of maximum'; $('oT').textContent=S.temp.toLocaleString()+' K'; $('oD').textContent=S.rout>1?S.rout+' M':'Off'; };
 for (const i of ['spin','temp','disk','beam','jets']) $(i).addEventListener('input',sync); sync();
 
 /* ---------- boot ---------- */
-const jobs=[()=>resize(),bakeNoise,...[0,1,2,3,4,5].map(i=>()=>bakeSky(i))]; let ji=0;
+const jobs=[()=>resize(),bakeNoise,...Array.from({length:24},(_,i)=>()=>bakeSky(i>>2,i&3))]; let ji=0;
 (function boot(){
   try {
     if (!Object.values(P).every(p=>p.done())) return setTimeout(boot,40);
     if (ji<jobs.length){ jobs[ji++](); $('lb').style.width=100*ji/jobs.length+'%'; return setTimeout(boot,16); }
     render();
   } catch(e){ console.error(e); return fail('The graphics driver refused the simulation: '+String(e.message).slice(0,140)); }
-  $('load').classList.add('off'); setTimeout(()=>{ built(bin); built(seaP); },window.ERGO_TEST?0:1500); window.ERGO={score,mood,bin,seaP,startWorld,endWorld,get world(){return world},startMerge,startTour,endMerge,photo,setErgo,setScope,setSpin,get merge(){return merge},get tour(){return tour},S,render,advance,feed,startFall,resize,hud,get fall(){return fall},get ball(){return ball},age:()=>starAge,get steps(){return lastSteps}}; if (!window.ERGO_TEST) requestAnimationFrame(t=>{ last=t; loop(t); });
+  $('load').classList.add('off'); setTimeout(()=>{ built(bin); built(seaP); built(wormP); },window.ERGO_TEST?0:1500); window.ERGO={wormP,startWorm,score,mood,bin,seaP,startWorld,endWorld,get world(){return world},startMerge,startTour,endMerge,photo,setErgo,setScope,setSpin,get merge(){return merge},get tour(){return tour},S,render,advance,feed,startFall,resize,hud,get fall(){return fall},get ball(){return ball},age:()=>starAge,get steps(){return lastSteps}}; if (!window.ERGO_TEST) requestAnimationFrame(t=>{ last=t; loop(t); });
 })();
 })();
