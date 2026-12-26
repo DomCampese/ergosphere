@@ -287,7 +287,7 @@ function stepFall(dt){
   const r=F.r=metric(F.x).r;
   /* past the horizon, turn to face the universe left behind, unless the player is steering */
   if (Math.abs(S.yaw-F.yaw)>1e-6) F.mine=false;
-  if (F.mine){ if (r<a*.99) F.look=Math.min(1,F.look+dt/3.4); S.yaw=F.yaw=Math.PI*ease(F.look); }
+  if (F.mine){ if (r<a*.99) F.look=Math.min(1,F.look+dt/3.4); S.yaw=F.yaw=mix(F.from||0,Math.PI,ease(F.look)); }
   if (r<5){ F.beat-=dt; if (F.beat<0){ F.beat=mix(.32,1.1,clamp(r/5,0,1)); try { navigator.vibrate&&navigator.vibrate(18); } catch(e){} } }
   if (F.stage===0&&r<7){ F.stage=1; say('Gas this close is orbiting at more than a third of the speed of light.'); }
   if (F.stage===1&&r<4.2){ F.stage=2; say('The sky is folding up around you.'); }
@@ -300,6 +300,14 @@ function finish(){ plT.forEach(drop); plT=[]; const sec=fall.tau*4.925e-6*1e7; f
   $('endT').textContent=`Around a black hole of 10 million Suns, that fall would last ${sec<120?Math.round(sec)+' seconds':(sec/60).toFixed(0)+' minutes'} on your own watch. Someone far away would never see you cross.`;
   $('end').hidden=false; $('back').focus(); }
 function reset(){ fall=null; setErgo(false); S.fade=0; S.dist=58; S.el=.5; S.tDist=HOME.dist; S.intro=0; S.touched=-99; $('end').hidden=true; document.body.classList.remove('falling','last'); $('hTl').textContent='Your clock'; still=0; }
+
+/* ---------- flying: see flight.js ---------- */
+const flight=makeFlight({$,S,cv,calm,coarse,metric,frame,horizon,isco,say,spin:()=>A,audio:()=>snd&&snd.on?ac:null,leave:endFlight,swallow});
+function startFlight(){ if (flight.on||fall||busy) return; if (tour) endTour(true); if (merge) endMerge(); endWorld(); closeSheets(); setScope(false); S.scope=0; S.rise=0; S.intro=99; S.vAz=S.vEl=0; flight.start(orbitPos()); }
+function endFlight(){ if (!flight.on) return; flight.stop(); S.tDist=clamp(S.dist,9,46); if (Math.abs(S.el)<.13) S.rise=S.el<0?-.15:.15; S.touched=lastUI=clock; $('fly').focus({preventScroll:true}); }
+/* crossing the horizon at the controls: the fall takes over with the same momentum and the same gaze */
+function swallow(s){ startFall(); const F0=unit(s.x.map(c=>-c)), R0=unit(cross(F0,[0,1,0])), U0=cross(R0,F0), E=-s.pt; fall.x=s.x; if (E>.05) fall.p=s.p.map(c=>c/E); else { const {f,l}=metric(s.x), q=Math.sqrt(f)/(1+Math.sqrt(f)); fall.p=l.map(c=>-q*c); }
+  Object.assign(fall,{t:14,tau:s.tau,stage:2,r:metric(s.x).r}); S.yaw=fall.yaw=fall.from=Math.atan2(dot3(s.F,R0),dot3(s.F,F0)); S.pitch=clamp(Math.asin(clamp(dot3(s.F,U0),-1,1)),-1.4,1.4); $('say').classList.remove('on'); }
 
 /* light trails and the final collapse, drawn between the ray tracer and the grade */
 const plungeP=(()=>{ let p; return ()=>p||(p=prog(FULL_VS,PLUNGE_FS)); })(); let plT=[];
@@ -314,6 +322,7 @@ function plunge(src){
 
 /* ---------- frame ---------- */
 function camera(){
+  if (flight.on) return flight.camera(cv.width/cv.height,clamp((1.15-cv.width/cv.height)/.6,0,1));
   if (world&&world.worm) return wormCamera();
   const asp=cv.width/cv.height, tall=clamp((1.15-asp)/.6,0,1);
   let x,F,u,roll=mix(.13,.40,tall), ty=asp>1?.43:mix(.43,.355/asp,tall);
@@ -371,13 +380,13 @@ function present(cu,cam){ const sc=S.scope>.001;
   to(null); bind(0,cu.t); bind(1,bloom[sc?Math.min(2,bloom.length-1):0].t); bind(2,bloom[bloom.length-1].t);
   const lens=!sc&&S.mode===0&&flare; bind(3,lens?flare.t:cu.t); bind(4,seen[0].t);
   P.fin.use().set({tF:3,tX:4,uFlare:lens?.30:0,uGrain:Math.max(1,cv.height/1100),
-    tC:0,tB:1,tE:2,uAuto:fall?ease(clamp(fall.t/5,0,1)):0,uBloom:sc||S.mode?.02:.047,uFade:S.fade,uTime:clock%10,
+    tC:0,tB:1,tE:2,uAuto:fall?ease(clamp(fall.t/5,0,1)):flight.on?clamp((16-flight.ship.r)/12,0,.9):0,uBloom:sc||S.mode?.02:.047,uFade:S.fade,uTime:clock%10,
     uFall:fall?ease(clamp((9-fall.r)/6,0,1)):0,uTide:fall?clamp(1.1/fall.r-.22,0,1.6)*(1+.7*fall.last):0,uFlash:0,
     uScope:S.scope,uSig:1.3/(cam.r*2*cam.ty),uAsp:cv.width/cv.height}); tri(); }
 function render(){
   const cam=camera(), key=cam.x.map(c=>c.toFixed(3)).join()+S.yaw.toFixed(3)+S.pitch.toFixed(3);
   still=key===prevKey?still+1:0; prevKey=key; frameN++;
-  const at=[...cam.x,S.yaw*20,S.pitch*20], step=render.at?Math.hypot(...at.map((c,i)=>c-render.at[i]))/cam.r:1; render.at=at; const moving=still<2, drift=moving&&step<.0012&&!merge&&!world&&!fall; // slow drift can keep more history
+  const at=[...cam.x,S.yaw*20,S.pitch*20], step=render.at?Math.hypot(...at.map((c,i)=>c-render.at[i]))/cam.r:1; render.at=at; const moving=still<2, drift=moving&&step<.0012&&!merge&&!world&&!fall&&!flight.on; // slow drift can keep more history
   const j=frameN%16+1, jit=[halton(j,2)-.5,halton(j,3)-.5], now=world&&world.worm?null:maps[frameN%2], was=maps[(frameN+1)%2], re=!!now&&mapOK&&frameN>3&&S.mode!==2;
   to(now||rt[0]); trace(cam,W,Hh,j,frameN); gpuBegin(); tri(); gpuEnd();
   const cu=rt[1+frameN%2], hi=rt[1+(frameN+1)%2];
@@ -411,7 +420,7 @@ async function savePhoto(){ closeSheets(); if (tour) endTour(true); document.bod
   if (!f) return say('That picture did not work. This device may be short of graphics memory.'); const a=document.createElement('a'); a.href=URL.createObjectURL(f); a.download='ergosphere.png'; a.click(); setTimeout(()=>URL.revokeObjectURL(a.href),2e4); say('Saved.',1800); }
 const fmt=n=>n>=1e9?(n/1e9).toFixed(1)+' billion/s':n>=1e6?Math.round(n/1e6)+' million/s':'–';
 let hudT=0;
-function hud(cam){ if (merge) drawWave(); if (clock-hudT<.12) return; hudT=clock;
+function hud(cam){ if (flight.on) return flight.draw(clock); if (merge) drawWave(); if (clock-hudT<.12) return; hudT=clock;
   if (merge){ $('hS').textContent=merge.d>.6?(merge.d*96).toFixed(0)+' km':'merged'; $('hF').textContent=Math.round(2*merge.om*497)+' Hz'; } const f=metric(cam.x).f;
   $('hR').textContent=cam.r.toFixed(cam.r<10?2:1)+' M'; $('hN').textContent=lastSteps?fmt(lastSteps*W*Hh*fps):'–';
   $('hT').textContent=fall?fall.tau.toFixed(1)+' M':(100*Math.sqrt(1-f)).toFixed(1)+'% speed'; }
@@ -422,6 +431,7 @@ function advance(dt){
   if (S.cav){ S.cav*=Math.exp(-dt*.12); if (S.cav<isco(A)) S.cav=0; }
   if (merge){ stepMerge(dt); }
   if (fall){ if (!fall.over) stepFall(dt); }
+  else if (flight.on){ if (S.fade<1) S.fade=Math.min(1,S.fade+dt*.7); flight.step(dt); }
   else {
     if (tour) stepTour(dt); if (fall) return; if (world) stepWorld(dt);
     const idle=tour||world?0:clock-S.touched; if (S.intro<6) S.intro+=dt;
@@ -434,7 +444,7 @@ function advance(dt){
   }
   if (starAge>=0){ starAge+=dt; simulate(dt*6.5); if (starAge>95) starAge=-1; }
   $('world').disabled=!!world||!built(seaP); $('worm').disabled=!!world||!built(wormP); $('feed').disabled=!!merge||(starAge>=0&&starAge<20); $('merge').disabled=!!merge||!binReady();
-  document.body.classList.toggle('idle',!fall&&!tour&&!world&&clock-lastUI>14&&$('tune').hidden&&$('info').hidden);
+  document.body.classList.toggle('idle',!flight.on&&!fall&&!tour&&!world&&clock-lastUI>14&&$('tune').hidden&&$('info').hidden);
 }
 let lastUI=0, last=0;
 /* Resolution control. Where the browser can time the chip, jump straight to the size that fits; otherwise feel for it. */
@@ -540,9 +550,10 @@ function setMode(m){ S.mode=m; for (const b of $('mode').children) b.setAttribut
 function setErgo(v){ S.ergoOn=v; $('ergo').checked=v; }
 function setScope(v){ S.scopeOn=v; $('scope').checked=v; if (v) setMode(0); }
 $('bSnd').onclick=toggleSound; $('merge').onclick=startMerge; $('tour').onclick=startTour; $('bPic').onclick=savePhoto; $('stop').onclick=()=>{ if (tour) endTour(); else endWorld(); }; $('world').onclick=startWorld; $('worm').onclick=startWorm;
+$('fly').onclick=startFlight;
 $('ergo').onchange=e=>setErgo(e.target.checked); $('scope').onchange=e=>setScope(e.target.checked);
 $('mode').onclick=e=>{ const m=e.target.dataset.m; if (m===undefined) return; setScope(false); S.scope=0; setMode(+m); };
-addEventListener('keydown',e=>{ if (e.metaKey||e.ctrlKey||e.altKey||e.repeat||e.target.tagName==='INPUT'||busy) return; const k={t:'tour',f:'fall',s:'feed',m:'merge',w:'world',h:'worm',p:'bPic'}[e.key.toLowerCase()];
+addEventListener('keydown',e=>{ if (e.metaKey||e.ctrlKey||e.altKey||e.repeat||e.target.tagName==='INPUT'||busy) return; const k={t:'tour',f:'fall',s:'feed',m:'merge',w:'world',h:'worm',g:'fly',p:'bPic'}[e.key.toLowerCase()];
   if (k&&!fall&&!tour&&!$(k).disabled) $(k).click(); if (e.key==='Escape'){ if (tour) endTour(); else endWorld(); } });
 const sync=()=>{ A=+$('spin').value; S.temp=+$('temp').value; S.rout=+$('disk').value; S.beam=$('beam').checked?1:0; S.jets=$('jets').checked?1:0;
   $('oS').textContent=Math.round(A*100)+'% of maximum'; $('oT').textContent=S.temp.toLocaleString()+' K'; $('oD').textContent=S.rout>1?S.rout+' M':'Off'; };
@@ -556,6 +567,6 @@ const jobs=[()=>resize(),bakeNoise,...Array.from({length:24},(_,i)=>()=>bakeSky(
     if (ji<jobs.length){ jobs[ji++](); $('lb').style.width=100*ji/jobs.length+'%'; return setTimeout(boot,16); }
     render();
   } catch(e){ console.error(e); return fail('The graphics driver refused the simulation: '+String(e.message).slice(0,140)); }
-  $('load').classList.add('off'); setTimeout(()=>{ built(bin); built(seaP); built(wormP); },window.ERGO_TEST?0:1500); window.ERGO={wormP,startWorm,score,mood,bin,seaP,startWorld,endWorld,get world(){return world},startMerge,startTour,endMerge,photo,setErgo,setScope,setSpin,get merge(){return merge},get tour(){return tour},S,render,advance,feed,startFall,resize,hud,get fall(){return fall},get ball(){return ball},age:()=>starAge,get steps(){return lastSteps}}; if (!window.ERGO_TEST) requestAnimationFrame(t=>{ last=t; loop(t); });
+  $('load').classList.add('off'); setTimeout(()=>{ built(bin); built(seaP); built(wormP); },window.ERGO_TEST?0:1500); window.ERGO={flight,startFlight,endFlight,wormP,startWorm,score,mood,bin,seaP,startWorld,endWorld,get world(){return world},startMerge,startTour,endMerge,photo,setErgo,setScope,setSpin,get merge(){return merge},get tour(){return tour},S,render,advance,feed,startFall,resize,hud,get fall(){return fall},get ball(){return ball},age:()=>starAge,get steps(){return lastSteps}}; if (!window.ERGO_TEST) requestAnimationFrame(t=>{ last=t; loop(t); });
 })();
 })();
