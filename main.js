@@ -124,8 +124,19 @@ function resize(){
   const s=Math.min(1,Math.sqrt(px/(w*h))), nw=Math.max(16,Math.round(w*s)), nh=Math.max(16,Math.round(h*s));
   if (nw===W&&nh===Hh) return; scale=s; allocate(nw,nh);
 }
+/* maps of where each pixel's light came from: this frame's and last frame's */
+const precise=!!gl.getExtension('EXT_color_buffer_float'); let maps=[], mapOK=false, lastJit=[0,0], lastTime=0;
+function allocMaps(){ maps.forEach(m=>{ gl.deleteTexture(m.t); gl.deleteFramebuffer(m.f); }); maps=[]; mapOK=false; if (!precise||busy) return;
+  for (let i=0;i<2;i++){ const t=gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D,t); gl.texStorage2D(gl.TEXTURE_2D,1,gl.RGBA32F,W,Hh);
+    for (const k of [gl.TEXTURE_MIN_FILTER,gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D,k,gl.NEAREST);
+    const f=gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER,f); gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,rt[0].t,0); gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT1,gl.TEXTURE_2D,t,0);
+    gl.drawBuffers([gl.COLOR_ATTACHMENT0,gl.COLOR_ATTACHMENT1]); maps.push({t,f,w:W,h:Hh});
+    if (gl.checkFramebufferStatus(gl.FRAMEBUFFER)!==gl.FRAMEBUFFER_COMPLETE){ maps.forEach(m=>{ gl.deleteTexture(m.t); gl.deleteFramebuffer(m.f); }); maps=[]; return; } } }
 function allocate(nw,nh){
-  W=nw; Hh=nh; rt.forEach(drop); bloom.forEach(drop); rt=[tex(W,Hh,gl.NEAREST),tex(W,Hh),tex(W,Hh)]; bloom=[];
+  const old=!busy&&frameN>3&&rt.length===3?rt:null, ow=W, oh=Hh; // carry the picture across a change of resolution, so nothing flashes
+  W=nw; Hh=nh; if (!old) rt.forEach(drop); bloom.forEach(drop); rt=[tex(W,Hh,gl.NEAREST),tex(W,Hh),tex(W,Hh)];
+  if (old){ const k=1+frameN%2; gl.bindFramebuffer(gl.READ_FRAMEBUFFER,old[k].f); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER,rt[k].f); gl.blitFramebuffer(0,0,ow,oh,0,0,W,Hh,gl.COLOR_BUFFER_BIT,gl.LINEAR); gl.bindFramebuffer(gl.FRAMEBUFFER,null); old.forEach(drop); }
+  allocMaps(); bloom=[];
   let a=W,b=Hh; for (let i=0;i<7&&Math.min(a,b)>7;i++){ a=Math.max(2,a>>1); b=Math.max(2,b>>1); bloom.push(tex(a,b)); }
   still=0;
 }
@@ -364,9 +375,11 @@ function render(){
   const cam=camera(), key=cam.x.map(c=>c.toFixed(3)).join()+S.yaw.toFixed(3)+S.pitch.toFixed(3);
   still=key===prevKey?still+1:0; prevKey=key; frameN++;
   const at=[...cam.x,S.yaw*20,S.pitch*20], step=render.at?Math.hypot(...at.map((c,i)=>c-render.at[i]))/cam.r:1; render.at=at; const moving=still<2, drift=moving&&step<.0012&&!merge&&!world&&!fall&&!flight.on; // slow drift can keep more history
-  to(rt[0]); trace(cam,W,Hh,frameN%16+1,frameN); tri();
+  const j=frameN%16+1, jit=[halton(j,2)-.5,halton(j,3)-.5], now=world&&world.worm?null:maps[frameN%2], was=maps[(frameN+1)%2], re=!!now&&mapOK&&frameN>3&&S.mode!==2;
+  to(now||rt[0]); trace(cam,W,Hh,j,frameN); gpuBegin(); tri(); gpuEnd();
   const cu=rt[1+frameN%2], hi=rt[1+(frameN+1)%2];
-  bind(0,rt[0].t); bind(1,hi.t); to(cu); P.taa.use().set({tCur:0,tHist:1,uMix:frameN<3?1:merge?.5:world?.3:drift?.2:moving?.24:.14,uSoft:world?.12:drift?.22:moving||merge?.0:.35}); tri();
+  bind(0,rt[0].t); bind(1,hi.t); if (now){ bind(2,now.t); bind(3,was.t); } to(cu); P.taa.use().set({tCur:0,tHist:1,tSrc:2,tOld:3,uRe:re?1:0,uA:A,uDt:S.time-lastTime,uJd:[lastJit[0]-jit[0],lastJit[1]-jit[1]],uMix:frameN<3?1:merge?.5:world?.3:drift?.2:moving?.24:.14,uSoft:world?.12:drift?.22:moving||merge?.0:.35}); tri();
+  lastJit=jit; lastTime=S.time; mapOK=!!now;
   const fx=fall?plunge(cu):cu; blur(fx,S.scope>.001);
   if (frameN%45===20){ const src=bloom[bloom.length-1], n=src.w*src.h, px4=new Float32Array(n*4); to(src); gl.readPixels(0,0,src.w,src.h,gl.RGBA,gl.FLOAT,px4); let t=0; for(let i=3;i<px4.length;i+=4) t+=px4[i]; lastSteps=t/n*256; }
   present(fx,cam);
@@ -422,10 +435,20 @@ function advance(dt){
   document.body.classList.toggle('idle',!flight.on&&!fall&&!tour&&!world&&clock-lastUI>14&&$('tune').hidden&&$('info').hidden);
 }
 let lastUI=0, last=0;
-function tune(raw){ fps=mix(fps,1/raw,.06); if (window.ERGO_PX||clock<2.5) return;
+/* Resolution control. Where the browser can time the chip, jump straight to the size that fits; otherwise feel for it. */
+const tq=gl.getExtension('EXT_disjoint_timer_query_webgl2'), gpuQ=[]; let gpuOn=null, gpuMs=0, gpuN=0;
+function gpuBegin(){ if (!tq||busy||window.ERGO_PX||gpuQ.length>3) return; gpuOn=gl.createQuery(); gl.beginQuery(tq.TIME_ELAPSED_EXT,gpuOn); }
+function gpuEnd(){ if (!gpuOn) return; gl.endQuery(tq.TIME_ELAPSED_EXT); gpuQ.push([gpuOn,px]); gpuOn=null; }
+function gpuRead(){ while (gpuQ.length&&gl.getQueryParameter(gpuQ[0][0],gl.QUERY_RESULT_AVAILABLE)){ const [q,p]=gpuQ.shift(), ms=gl.getQueryParameter(q,gl.QUERY_RESULT)/1e6; gl.deleteQuery(q);
+    if (gl.getParameter(tq.GPU_DISJOINT_EXT)||p!==px||!(ms>.05)) continue; gpuMs=gpuN?mix(gpuMs,ms,.15):ms; gpuN++; } }
+function setPx(v){ px=clamp(v,pxMin,pxMax); gpuN=0; slow=quick=0; tune.at=clock; resize(); }
+function tune(raw){ fps=mix(fps,1/raw,.06); if (window.ERGO_PX||busy) return; if (tq) gpuRead();
+  if (clock<.6||clock-(tune.at||0)<.8) return;
   if (raw>.036){ slow++; quick=0; } else if (raw<.0195){ quick++; slow=Math.max(0,slow-1); } else quick=0;
-  if (slow>16&&px>pxMin){ px=Math.max(pxMin,px*.72); tune.cap=px*1.15; slow=0; resize(); }
-  else if (quick>110&&px<Math.min(pxMax,tune.cap||1e9)){ px=Math.min(pxMax,px*1.25); quick=0; resize(); } }
+  if (gpuN>=12){ const k=11.5/gpuMs, room=px<pxMax&&!(tune.cap&&px>=tune.cap*.99); // aim for 11.5 ms of tracing in a 16.7 ms frame
+    if (k<.82&&px>pxMin) return setPx(px*Math.max(k,.35)); if (k>1.45&&room&&slow<4) return setPx(Math.min(px*Math.min(k*.85,2),tune.cap||1e9)); }
+  if (slow>16&&px>pxMin){ tune.cap=px*.95; setPx(px*.72); }
+  else if (!gpuN&&quick>110&&px<Math.min(pxMax,tune.cap||1e9)) setPx(Math.min(px*1.25,tune.cap||1e9)); }
 function loop(t){ requestAnimationFrame(loop); const raw=(t-last)/1000; last=t; if (raw>0&&raw<.5) tune(raw); const dt=clamp(raw,0,.05); if (busy||(fall&&fall.over)) return; advance(dt); hud(render()); audio(); }
 
 /* ---------- sound: a small organ, a big room, and the scene in charge ----------
