@@ -365,15 +365,33 @@ void main(){ ivec2 q=ivec2(gl_FragCoord.xy), m=textureSize(tCur,0)-1; vec4 c=tex
 
 const DOWN_FS = HEAD + `in vec2 uv; out vec4 o; uniform sampler2D t; uniform float uFirst;
 void main(){ vec2 e=1./vec2(textureSize(t,0)); vec4 s=vec4(0); float w=0.;
-  for(int y=-1;y<=1;y+=2)for(int x=-1;x<=1;x+=2){ vec4 c=textureLod(t,uv+vec2(x,y)*e,0.); float k=uFirst>.5?1./(1.+max(c.r,max(c.g,c.b))*.5):1.; s+=vec4(c.rgb*k,c.a); w+=k; }
+  /* 13 taps as five overlapping boxes, so wide glows stay round instead of turning square */
+  for(int y=-1;y<=1;y+=2)for(int x=-1;x<=1;x+=2){ vec4 c=textureLod(t,uv+vec2(x,y)*e,0.); float k=uFirst>.5?1./(1.+max(c.r,max(c.g,c.b))*.5):1.; s+=vec4(c.rgb*k*.125,c.a); w+=k*.125; }
+  for(int y=-1;y<=1;y++)for(int x=-1;x<=1;x++){ vec3 c=textureLod(t,uv+vec2(x,y)*e*2.,0.).rgb; float g=(x==0&&y==0)?.125:(x==0||y==0)?.0625:.03125, k=(uFirst>.5?1./(1.+max(c.r,max(c.g,c.b))*.5):1.)*g; s.rgb+=c*k; w+=k; }
   o=vec4(s.rgb/w,s.a*.25); }`;
+
+/* Lens: horizontal anamorphic streak and two faint internal reflections, from the brightest light only */
+const FLARE_FS = HEAD + `in vec2 uv; out vec4 o; uniform sampler2D t; uniform float uAsp;
+vec3 hot(vec2 p){ vec3 c=max(textureLod(t,p,0.).rgb,0.); float m=max(c.r,max(c.g,c.b)); vec2 b=smoothstep(vec2(0),vec2(.05),p)*smoothstep(vec2(0),vec2(.05),1.-p);
+  return c/(1.+m*.12)*smoothstep(.55,1.7,m)*b.x*b.y; }
+void main(){ vec3 s=vec3(0); float w=0., px=1./float(textureSize(t,0).x);
+  for(int i=-15;i<=15;i++){ float x=float(i), a=abs(x), g=exp(-a*.17); s+=g*hot(uv+vec2(sign(x)*(a+.05*a*a)*px*1.6,0)); w+=g; }
+  s=s/w*vec3(.55,.75,1.25);
+  vec2 d=uv-.5; vec3 h=vec3(0);
+  for(int i=0;i<8;i++){ float a=float(i)*.7854; vec2 k=vec2(cos(a)/uAsp,sin(a))*.022;
+    h+=hot(.5-d*1.9+k)*vec3(.9,.45,.22)+hot(.5-d*.62+k*1.6)*vec3(.16,.34,.62); }
+  float q=dot(d*vec2(min(uAsp,1.8)/1.8,1.),d); o=vec4(s*1.15+h/8.*.06*smoothstep(.42,.05,q),1); }`;
+/* Exposure follows the scene as an eye or a camera operator would: gradually */
+const ADAPT_FS = HEAD + `in vec2 uv; out vec4 o; uniform sampler2D t,tP; uniform float uK;
+void main(){ float l=0.; for(int y=0;y<3;y++)for(int x=0;x<3;x++) l+=dot(max(textureLod(t,vec2(x,y)*.4+.1,0.).rgb,0.),vec3(.3,.5,.2))/9.;
+  float p=texelFetch(tP,ivec2(0),0).r; o=vec4(exp(mix(log(p+1e-3),log(l+1e-3),uK))-1e-3); }`;
 const UP_FS = HEAD + `in vec2 uv; out vec4 o; uniform sampler2D t; uniform float uGain;
 void main(){ vec2 e=1./vec2(textureSize(t,0)); vec3 s=textureLod(t,uv,0.).rgb*4.;
   for(int y=-1;y<=1;y++)for(int x=-1;x<=1;x++) if(x!=0||y!=0) s+=textureLod(t,uv+vec2(x,y)*e,0.).rgb*((x==0||y==0)?2.:1.);
   o=vec4(s/16.*uGain,0); }`;
 
 const FINAL_FS = HEAD + `in vec2 uv; out vec4 o; uniform sampler2D tC,tB,tE; uniform float uFall,uTide,uFlash;
-uniform float uAuto,uBloom,uFade,uTime,uScope,uSig,uAsp;
+uniform float uAuto,uBloom,uFade,uTime,uScope,uSig,uAsp; uniform sampler2D tF,tX; uniform float uFlare,uGrain;
 vec3 aces(vec3 v){ v=mat3(.59719,.07600,.02840,.35458,.90834,.13383,.04823,.01566,.83777)*v;
   v=(v*(v+.0245786)-.000090537)/(v*(.983729*v+.4329510)+.238081);
   return clamp(mat3(1.60475,-.10208,-.00327,-.53108,1.10813,-.07276,-.07367,-.00605,1.07602)*v,0.,1.); }
@@ -381,24 +399,32 @@ vec3 T(vec2 p){ return max(textureLod(tC,p,0.).rgb,0.); }
 vec3 crisp(vec2 p,vec2 e){ vec2 s=p/e, c=floor(s-.5)+.5, f=s-c; vec2 w0=f*(-.5+f*(1.-.5*f)), w1=1.+f*f*(-2.5+1.5*f), w2=f*(.5+f*(2.-1.5*f)), w3=f*f*(-.5+.5*f), w=w1+w2;
   vec2 a=(c-1.)*e, b=(c+w2/w)*e, g=(c+2.)*e; vec4 r=vec4(T(vec2(b.x,a.y)),1)*(w.x*w0.y)+vec4(T(vec2(a.x,b.y)),1)*(w0.x*w.y)+vec4(T(b),1)*(w.x*w.y)+vec4(T(vec2(g.x,b.y)),1)*(w3.x*w.y)+vec4(T(vec2(b.x,g.y)),1)*(w.x*w3.y);
   return max(r.rgb/r.a,0.); }
+float film(float x){ return clamp((x*(x+.0245786)-.000090537)/(x*(.983729*x+.4329510)+.238081),0.,1.); }
+/* tone curve that keeps hue in the highlights, then lets the very brightest light burn towards white */
+vec3 grade(vec3 c){ c=max(c-.006,0.); float m=max(c.r,max(c.g,c.b))+1e-5; float t=film(m*1.08/(1.+max(m-.6,0.)*.22)); t*=mix(.62,1.,smoothstep(0.,.42,t)); vec3 h=c/m, a=h*t;
+  a=mix(a,vec3(t),smoothstep(.70,1.,t)*(.10+.55*smoothstep(1.2,7.,m)));
+  a=mix(a,aces(c),.38); float y=dot(a,vec3(.25,.65,.10)); a=max(mix(vec3(y),a,1.14),0.);
+  return max(a*mix(vec3(1.,.955,1.06),vec3(1.02,1.,.965),smoothstep(0.,.35,y)),0.); }
+float rnd(vec2 p){ p=fract(p*vec2(.1031,.1030)+fract(uTime*7.31)); p+=dot(p,p.yx+33.33); return fract((p.x+p.y)*p.x*7.); }
+float grain(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.-2.*f); return mix(mix(rnd(i),rnd(i+vec2(1,0)),f.x),mix(rnd(i+vec2(0,1)),rnd(i+1.),f.x),f.y)+rnd(i+57.)-1.; }
 void main(){ vec2 d=uv-.5; float q=dot(d,d); vec2 k=d*q*.004, e=1./vec2(textureSize(tC,0));
   vec3 c0=T(uv), n1=T(uv+vec2(e.x,0)), n2=T(uv-vec2(e.x,0)), n3=T(uv+vec2(0,e.y)), n4=T(uv-vec2(0,e.y));
   vec3 lo=min(c0,min(min(n1,n2),min(n3,n4))), hi=max(c0,max(max(n1,n2),max(n3,n4))), c=crisp(uv,e);
   c+=vec3(T(uv-k).r-c0.r,0,T(uv+k).b-c0.b);
   c=clamp(c+(c-(n1+n2+n3+n4)*.25)*.75,lo*.86,hi*1.10);
-  c+=textureLod(tB,uv,0.).rgb*uBloom;
+  c+=textureLod(tB,uv,0.).rgb*uBloom; if(uFlare>.001) c+=textureLod(tF,uv,0.).rgb*uFlare;
   /* the fall: light streaks outward with the tide, and colour survives the exposure change */
   if(uTide>.001){ vec3 z=vec3(0); float w=0., j=fract(52.9829*fract(dot(gl_FragCoord.xy,vec2(.06711,.00584)))); for(int i=0;i<14;i++){ float t=(float(i)+j)/14., g=1.-t*.75; z+=g*min(textureLod(tC,.5+d*(1.-uTide*t*.42*q*2.),0.).rgb,vec3(24.)); w+=g; } c=mix(c,z/w,min(q*3.*uTide,.75)); }
   float lum=0.; for(int y=0;y<3;y++)for(int x=0;x<3;x++) lum+=dot(textureLod(tE,vec2(x,y)*.4+.1,0.).rgb,vec3(.3,.5,.2))/9.;
-  c*=mix(1.,min(1.15,.17/(lum+.04)),uAuto);
+  float seen=texelFetch(tX,ivec2(0),0).r; c*=mix(clamp(pow(.13/(seen+.02),.20),.80,1.15),min(1.15,.17/(seen+.04)),uAuto);
   if(uFall>.001){ float y=dot(c,vec3(.25,.6,.15)); c=max(mix(vec3(y),c,1.+.8*uFall),0.)*vec3(1.08,.97,1.)*(1.+.5*uFall+1.5*uTide); }
-  c*=1.-q*.85; { float L=max(c.r,max(c.g,c.b)); c*=1./(1.+max(L-.45,0.)*.42); } c=aces(c*1.05); c=pow(c,vec3(1./2.2));
+  { float v=1./(1.+q*.95); c*=v*v; } c=pow(grade(c),vec3(1./2.2));
   if(uScope>.001){ /* the same light, through a telescope as wide as the Earth */
     float g=0.,w=0.; for(int i=0;i<64;i++){ float r=sqrt((float(i)+.5)/64.)*2.3,a=float(i)*2.39996; vec2 k=r*uSig*uScope*vec2(cos(a)/uAsp,sin(a));
       float e=exp(-.5*r*r); vec3 s=textureLod(tB,uv+k,0.).rgb; g+=e*dot(s,vec3(.5,.35,.15)); w+=e; }
     g=clamp(g/w/(lum*7.5+.01),0.,1.4); g=g/(1.+.25*g);
     c=mix(c,clamp(vec3(2.*g,2.*g-.5,2.*g-1.),0.,1.),smoothstep(0.,.45,uScope)); }
-  c+=(fract(sin(dot(gl_FragCoord.xy+fract(uTime)*91.,vec2(12.9898,78.233)))*43758.5453)-.5)*.018;
+  { float y=dot(c,vec3(.3,.6,.1)); c+=grain(gl_FragCoord.xy/uGrain)*(.010+.050*sqrt(max(y,0.))*(1.-y)) + (rnd(gl_FragCoord.xy+9.)-.5)/255.; }
   o=vec4(mix(c*uFade,vec3(.93,.97,1.),uFlash),1); }`;
 
 /* A star's gas: every particle follows its own massive-particle geodesic (transform feedback) */

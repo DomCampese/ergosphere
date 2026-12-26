@@ -294,16 +294,24 @@ function trace(cam,w,h,j,n){
   if (merge){ const m=merge, c=Math.cos(m.ph)*m.d, z=Math.sin(m.ph)*m.d;
     P0.set({uB0:[c*M2,0,z*M2,M1],uB1:[-c*M1,0,-z*M1,M2],uMini:S.rout>1?Math.max(.01,Math.min(3.1,.46*m.d))*clamp((m.d-1)/1.2,0,1):0,uOm:m.om,uGW:.16,'uW[0]':waves()}); }
 }
+P.flare=prog(FULL_VS,FLARE_FS); P.adapt=prog(FULL_VS,ADAPT_FS);
+let flare=null, seen=null, seenAt=-1;
 function blur(src,scope){
   P.down.use(); bloom.forEach((b,i)=>{ to(b); bind(0,src.t); P.down.set({t:0,uFirst:i||scope?0:1}); tri(); src=b; });
+  { if (!seen) seen=[tex(1,1,gl.NEAREST),tex(1,1,gl.NEAREST)]; const dt=clamp(clock-seenAt,1/60,9), K=seenAt<0||S.fade<.08?1:1-Math.exp(-dt*(fall?3:1.6)); seenAt=clock; // meter the scene
+    seen.reverse(); to(seen[0]); bind(0,bloom[bloom.length-1].t); bind(1,seen[1].t); P.adapt.use().set({t:0,tP:1,uK:K}); tri(); }
   if (scope) return;
+  if (S.mode===0){ const b=bloom[Math.min(2,bloom.length-1)]; if (!flare||flare.w!==b.w||flare.h!==b.h){ drop(flare); flare=tex(b.w,b.h); }
+    to(flare); bind(0,b.t); P.flare.use().set({t:0,uAsp:b.w/b.h}); tri(); }
   gl.enable(gl.BLEND); gl.blendFunc(gl.ONE,gl.ONE); P.up.use();
   for (let i=bloom.length-1;i>0;i--){ to(bloom[i-1]); bind(0,bloom[i].t); P.up.set({t:0,uGain:.85}); tri(); }
   gl.disable(gl.BLEND);
 }
 function present(cu,cam){ const sc=S.scope>.001;
   to(null); bind(0,cu.t); bind(1,bloom[sc?Math.min(2,bloom.length-1):0].t); bind(2,bloom[bloom.length-1].t);
-  P.fin.use().set({tC:0,tB:1,tE:2,uAuto:fall?ease(clamp(fall.t/5,0,1)):0,uBloom:sc||S.mode?.02:.055,uFade:S.fade,uTime:clock%10,
+  const lens=!sc&&S.mode===0&&flare; bind(3,lens?flare.t:cu.t); bind(4,seen[0].t);
+  P.fin.use().set({tF:3,tX:4,uFlare:lens?.30:0,uGrain:Math.max(1,cv.height/1100),
+    tC:0,tB:1,tE:2,uAuto:fall?ease(clamp(fall.t/5,0,1)):0,uBloom:sc||S.mode?.02:.047,uFade:S.fade,uTime:clock%10,
     uFall:fall?ease(clamp((9-fall.r)/6,0,1)):0,uTide:fall?clamp(1.1/fall.r-.22,0,1.6)*(1+2*fall.last):0,uFlash:fall&&!calm?ease(clamp((fall.last-.6)/.38,0,1)):0,
     uScope:S.scope,uSig:1.3/(cam.r*2*cam.ty),uAsp:cv.width/cv.height}); tri(); }
 function render(){
