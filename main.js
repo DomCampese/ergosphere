@@ -237,7 +237,7 @@ function startFall(){
   say('You let go. No engine, only gravity. Drag to look around.');
 }
 function stepFall(dt){
-  const F=fall; if (F.last>0){ F.last+=dt/1.9; S.fade=1; if (F.last>=1) finish(); return; } // the final collapse
+  const F=fall; if (F.last>0){ document.body.classList.add('last'); F.last+=dt/1.9; S.fade=1; if (F.last>=1) finish(); return; } // the final collapse
   const a=horizon(A), end=Math.max(1-Math.sqrt(1-A*A)+.04,.42), r0=metric(F.x).r; F.t+=dt;
   let d=.150*ease(clamp(F.t/3.5,0,1))*Math.pow(r0,1.5)/1.414*dt*(1-.5*ease(clamp((a*1.15-r0)/.35,0,1))); const n=Math.ceil(d/(.03*r0))+1; d/=n; F.tau+=d*n;
   for (let i=0;i<n;i++){ const k=deriv(F.x,F.p,-1), m=deriv(F.x.map((c,j)=>c+.5*d*k.dx[j]),F.p.map((c,j)=>c+.5*d*k.dp[j]),-1);
@@ -257,7 +257,7 @@ function stepFall(dt){
 function finish(){ const sec=fall.tau*4.925e-6*1e7; fall.over=true; $('say').classList.remove('on');
   $('endT').textContent=`Around a black hole of 10 million Suns, that fall would last ${sec<120?Math.round(sec)+' seconds':(sec/60).toFixed(0)+' minutes'} on your own watch. Someone far away would never see you cross.`;
   $('end').hidden=false; $('back').focus(); }
-function reset(){ fall=null; setErgo(false); S.fade=0; S.dist=58; S.el=.5; S.tDist=HOME.dist; S.intro=0; S.touched=-99; $('end').hidden=true; document.body.classList.remove('falling'); $('hTl').textContent='Your clock'; still=0; }
+function reset(){ fall=null; setErgo(false); S.fade=0; S.dist=58; S.el=.5; S.tDist=HOME.dist; S.intro=0; S.touched=-99; $('end').hidden=true; document.body.classList.remove('falling','last'); $('hTl').textContent='Your clock'; still=0; }
 
 /* ---------- frame ---------- */
 function camera(){
@@ -309,9 +309,10 @@ function present(cu,cam){ const sc=S.scope>.001;
 function render(){
   const cam=camera(), key=cam.x.map(c=>c.toFixed(3)).join()+S.yaw.toFixed(3)+S.pitch.toFixed(3);
   still=key===prevKey?still+1:0; prevKey=key; frameN++;
-  const moving=still<2; to(rt[0]); trace(cam,W,Hh,frameN%16+1,frameN); tri();
+  const at=[...cam.x,S.yaw*20,S.pitch*20], step=render.at?Math.hypot(...at.map((c,i)=>c-render.at[i]))/cam.r:1; render.at=at; const moving=still<2, drift=moving&&step<.0012&&!merge&&!world&&!fall; // slow drift can keep more history
+  to(rt[0]); trace(cam,W,Hh,frameN%16+1,frameN); tri();
   const cu=rt[1+frameN%2], hi=rt[1+(frameN+1)%2];
-  bind(0,rt[0].t); bind(1,hi.t); to(cu); P.taa.use().set({tCur:0,tHist:1,uMix:frameN<3?1:merge?.5:world?.3:moving?.24:.14,uSoft:world?.12:moving||merge?.0:.35}); tri();
+  bind(0,rt[0].t); bind(1,hi.t); to(cu); P.taa.use().set({tCur:0,tHist:1,uMix:frameN<3?1:merge?.5:world?.3:drift?.2:moving?.24:.14,uSoft:world?.12:drift?.22:moving||merge?.0:.35}); tri();
   blur(cu,S.scope>.001);
   if (frameN%45===20){ const src=bloom[bloom.length-1], n=src.w*src.h, px4=new Float32Array(n*4); to(src); gl.readPixels(0,0,src.w,src.h,gl.RGBA,gl.FLOAT,px4); let t=0; for(let i=3;i<px4.length;i+=4) t+=px4[i]; lastSteps=t/n*256; }
   present(cu,cam);
