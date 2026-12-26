@@ -59,8 +59,8 @@ gl.bindTexture(gl.TEXTURE_CUBE_MAP,tSky); gl.texStorage2D(gl.TEXTURE_CUBE_MAP,1,
 gl.texParameteri(gl.TEXTURE_CUBE_MAP,gl.TEXTURE_MIN_FILTER,gl.LINEAR); gl.texParameteri(gl.TEXTURE_CUBE_MAP,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
 function bakeNoise(){ gl.bindFramebuffer(gl.FRAMEBUFFER,bakeF); gl.viewport(0,0,NX,NY); P.noise.use();
   for (let z=0;z<NZ;z++){ gl.framebufferTextureLayer(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,tNoise,0,z); P.noise.set({uZ:(z+.5)/NZ}); tri(); } }
-function bakeSky(i){ gl.bindFramebuffer(gl.FRAMEBUFFER,bakeF); gl.viewport(0,0,SKY,SKY);
-  gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_CUBE_MAP_POSITIVE_X+i,tSky,0); P.sky.use().set({uFace:i}); tri(); }
+function bakeSky(i,k){ gl.bindFramebuffer(gl.FRAMEBUFFER,bakeF); gl.viewport(0,0,SKY,SKY); const h=SKY/2; gl.enable(gl.SCISSOR_TEST); gl.scissor((k&1)*h,(k>>1)*h,h,h); // quarter faces keep each job short
+  gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_CUBE_MAP_POSITIVE_X+i,tSky,0); P.sky.use().set({uFace:i,uSky:SKY}); tri(); gl.disable(gl.SCISSOR_TEST); }
 
 /* ---------- Kerr geometry on the CPU (mirrors the shader) ---------- */
 let A = .9;
@@ -468,7 +468,7 @@ const sync=()=>{ A=+$('spin').value; S.temp=+$('temp').value; S.rout=+$('disk').
 for (const i of ['spin','temp','disk','beam','jets']) $(i).addEventListener('input',sync); sync();
 
 /* ---------- boot ---------- */
-const jobs=[()=>resize(),bakeNoise,...[0,1,2,3,4,5].map(i=>()=>bakeSky(i))]; let ji=0;
+const jobs=[()=>resize(),bakeNoise,...Array.from({length:24},(_,i)=>()=>bakeSky(i>>2,i&3))]; let ji=0;
 (function boot(){
   try {
     if (!Object.values(P).every(p=>p.done())) return setTimeout(boot,40);
