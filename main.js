@@ -230,7 +230,7 @@ cv.addEventListener('pointerdown',e=>{ cv.setPointerCapture(e.pointerId); pts.se
 cv.addEventListener('pointermove',e=>{ const p=pts.get(e.pointerId); if (!p) return; const dx=e.clientX-p[0], dy=e.clientY-p[1]; p[0]=e.clientX; p[1]=e.clientY;
   if (pts.size===1){ const k=2.6/Math.min(innerWidth,innerHeight);
     if (fall){ S.yaw-=dx*k*.8; S.pitch=clamp(S.pitch+dy*k*.8,-1.4,1.4); }
-    else { poke(); S.az+=dx*k; S.el=clamp(S.el+dy*k*.8,-1.45,1.45); S.vAz=mix(S.vAz,dx*k*60,.3); S.vEl=mix(S.vEl,dy*k*48,.3); } }
+    else { poke(); S.az+=dx*k; S.el=clamp(S.el+dy*k*.8,-1.45,1.45); const q=Math.max(.008,(e.timeStamp-(p[2]||e.timeStamp-16))/1000); p[2]=e.timeStamp; S.vAz=mix(S.vAz,clamp(dx*k/q,-2.5,2.5),.3); S.vEl=mix(S.vEl,clamp(dy*k*.8/q,-1.5,1.5),.3); } }
   else if (!fall){ const [a,b]=[...pts.values()], d=Math.hypot(a[0]-b[0],a[1]-b[1]); if (pinch) S.tDist=clamp(S.tDist*pinch/d,6,60); pinch=d; poke(); } });
 for (const n of ['pointerup','pointercancel']) cv.addEventListener(n,e=>{ pts.delete(e.pointerId); pinch=0; });
 cv.addEventListener('wheel',e=>{ e.preventDefault(); if (!fall){ poke(); S.tDist=clamp(S.tDist*Math.exp(e.deltaY*.0011),6,60); } },{passive:false});
