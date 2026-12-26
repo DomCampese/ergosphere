@@ -25,7 +25,7 @@ function prog(vs, fs, tf){
         for (let i=0;i<n;i++){ const q = gl.getActiveUniform(p,i); this.u[q.name] = [gl.getUniformLocation(p,q.name),q.type]; } }
       gl.useProgram(p); return this; },
     set(o){ for (const k in o){ const q = this.u[k]; if (!q) continue; const v = o[k], [l,t] = q;
-        if (t===gl.FLOAT) gl.uniform1f(l,v); else if (t===gl.FLOAT_VEC2) gl.uniform2fv(l,v); else if (t===gl.FLOAT_VEC3) gl.uniform3fv(l,v);
+        if (t===gl.FLOAT) v.length?gl.uniform1fv(l,v):gl.uniform1f(l,v); else if (t===gl.FLOAT_VEC2) gl.uniform2fv(l,v); else if (t===gl.FLOAT_VEC3) gl.uniform3fv(l,v);
         else if (t===gl.FLOAT_VEC4) gl.uniform4fv(l,v); else if (t===gl.FLOAT_MAT3) gl.uniformMatrix3fv(l,false,v); else gl.uniform1i(l,v); } return this; } };
 }
 function tex(w,h,filter=gl.LINEAR){
@@ -59,8 +59,8 @@ gl.bindTexture(gl.TEXTURE_CUBE_MAP,tSky); gl.texStorage2D(gl.TEXTURE_CUBE_MAP,1,
 gl.texParameteri(gl.TEXTURE_CUBE_MAP,gl.TEXTURE_MIN_FILTER,gl.LINEAR); gl.texParameteri(gl.TEXTURE_CUBE_MAP,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
 function bakeNoise(){ gl.bindFramebuffer(gl.FRAMEBUFFER,bakeF); gl.viewport(0,0,NX,NY); P.noise.use();
   for (let z=0;z<NZ;z++){ gl.framebufferTextureLayer(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,tNoise,0,z); P.noise.set({uZ:(z+.5)/NZ}); tri(); } }
-function bakeSky(i){ gl.bindFramebuffer(gl.FRAMEBUFFER,bakeF); gl.viewport(0,0,SKY,SKY);
-  gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_CUBE_MAP_POSITIVE_X+i,tSky,0); P.sky.use().set({uFace:i}); tri(); }
+function bakeSky(i,k){ gl.bindFramebuffer(gl.FRAMEBUFFER,bakeF); gl.viewport(0,0,SKY,SKY); const h=SKY/2; gl.enable(gl.SCISSOR_TEST); gl.scissor((k&1)*h,(k>>1)*h,h,h); // quarter faces keep each job short
+  gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_CUBE_MAP_POSITIVE_X+i,tSky,0); P.sky.use().set({uFace:i,uSky:SKY}); tri(); gl.disable(gl.SCISSOR_TEST); }
 
 /* ---------- Kerr geometry on the CPU (mirrors the shader) ---------- */
 let A = .9;
@@ -321,6 +321,11 @@ function camera(){
 }
 const halton=(i,b)=>{ let f=1,r=0; while(i>0){ f/=b; r+=f*(i%b); i=Math.floor(i/b); } return r; };
 const planckRGB=T=>{ const c=[.610,.550,.465].map(l=>(Math.exp(14.388/(l*6.5))-1)/(Math.exp(14.388/(l*T))-1)), m=Math.max(...c); return c.map(q=>Math.pow(q/m,1.15)); };
+/* five flares at a time, each reborn somewhere new; a pure function of time, so stills and film agree */
+const flArr=new Float32Array(20), flZ=new Float32Array(5);
+function flareSet(rin,rout){ const h=n=>{ const q=Math.sin(n*127.1+3.7)*43758.5453; return q-Math.floor(q); };
+  for (let i=0;i<5;i++){ const L=62+i*9, u=S.time/L+i*.37, k=Math.floor(u), age=(u-k)*L, r=rin*1.25+(Math.min(rout*.62,rin+9)-rin*1.25)*Math.pow(h(k*5+i),1.4), e=clamp(age/7,0,1), z=e*e*(3-2*e)*Math.exp(-age/24)*(1-clamp((age-L+10)/10,0,1));
+    flArr.set([h(k*7+i+.5),r,1/(.11*r),age],i*4); flZ[i]=z*(.8+.6*h(k+i*3)); } return flArr; }
 /* uniforms for one traced frame of any size */
 function trace(cam,w,h,j,n){
   if (world&&world.worm) return traceWorm(cam,w,h,j,n);
@@ -328,23 +333,31 @@ function trace(cam,w,h,j,n){
   bind(0,tNoise,gl.TEXTURE_3D); bind(1,tSky,gl.TEXTURE_CUBE_MAP); bind(2,tStream.t);
   const rin=merge?merge.cav:Math.max(isco(A),S.cav), rout=merge?Math.max(S.rout,23.5):Math.max(S.rout,rin+1,Math.min(23.5,S.cav*1.8)), g=S.scope>.02&&S.mode===0?3:S.mode;
   P0.use().set({uRes:[w,h],uTan:cam.tan,uJit:[halton(j,2)-.5,halton(j,3)-.5],uCam:cam.x,uE0:cam.e[0],uE1:cam.e[1],uE2:cam.e[2],uE3:cam.e[3],
-    uA:A,uRh:merge?1:rh,uRin:rin,uRout:rout,uDisk:S.rout>1?1:0,uTemp:S.temp/1000*(merge?.76:1),uTime:S.time,uK:coarse?.105:.085,uFar:Math.max(42,cam.r*1.15),uPix:2*cam.ty/h,uFrame:n,
+    uA:A,uRh:merge?1:rh,uRin:rin,uRout:rout,uDisk:S.rout>1?1:0,'uFl[0]':flareSet(rin,rout),'uFz[0]':flZ,uTemp:S.temp/1000*(merge?.76:1),uTime:S.time,uK:coarse?.105:.085,uFar:Math.max(42,cam.r*1.15),uPix:2*cam.ty/h,uFrame:n,
     uInside:!merge&&cam.r<rh*1.02?1:0,uBeam:S.beam,uStream:starAge<0?0:clamp((95-starAge)/25,0,1),uSteps:merge?(coarse?200:270):coarse?170:230,uMode:g,tNoise:0,tSky:1,tStream:2,
     uJet:merge?0:S.jet*(A*A/.81)*clamp(1-3*S.scope,0,1)*(1+(starAge>14?1.6*ease(clamp((starAge-14)/8,0,1))*clamp((80-starAge)/40,0,1):0)),uErgo:S.ergo,uRadio:S.scope,uBall:starAge<0?0:1-ease(clamp((starAge-1.5)/7,0,1))});
   if (world){ const T=planckRGB(S.temp*.95/1000); P0.set({uView:cam.view,uSwell:swellAt(world.t),uSeaT:world.t,uEye:world.eye,uGlow:T}); }
   if (merge){ const m=merge, c=Math.cos(m.ph)*m.d, z=Math.sin(m.ph)*m.d;
     P0.set({uB0:[c*M2,0,z*M2,M1],uB1:[-c*M1,0,-z*M1,M2],uMini:S.rout>1?Math.max(.01,Math.min(3.1,.60*m.d))*clamp((m.d-1.2)/.8,0,1):0,uOm:m.om,uGW:.16+.24*(m.tm<0?ease(clamp((3.6-m.d)/1.7,0,1)):clamp((75-m.t+m.tm)/25,0,1)),'uW[0]':waves()}); }
 }
+P.flare=prog(FULL_VS,FLARE_FS); P.adapt=prog(FULL_VS,ADAPT_FS);
+let flare=null, seen=null, seenAt=-1;
 function blur(src,scope){
   P.down.use(); bloom.forEach((b,i)=>{ to(b); bind(0,src.t); P.down.set({t:0,uFirst:i||scope?0:1}); tri(); src=b; });
+  { if (!seen) seen=[tex(1,1,gl.NEAREST),tex(1,1,gl.NEAREST)]; const dt=clamp(clock-seenAt,1/60,9), K=seenAt<0||S.fade<.08?1:1-Math.exp(-dt*(fall?3:1.6)); seenAt=clock; // meter the scene
+    seen.reverse(); to(seen[0]); bind(0,bloom[bloom.length-1].t); bind(1,seen[1].t); P.adapt.use().set({t:0,tP:1,uK:K}); tri(); }
   if (scope) return;
+  if (S.mode===0){ const b=bloom[Math.min(2,bloom.length-1)]; if (!flare||flare.w!==b.w||flare.h!==b.h){ drop(flare); flare=tex(b.w,b.h); }
+    to(flare); bind(0,b.t); P.flare.use().set({t:0,uAsp:b.w/b.h}); tri(); }
   gl.enable(gl.BLEND); gl.blendFunc(gl.ONE,gl.ONE); P.up.use();
   for (let i=bloom.length-1;i>0;i--){ to(bloom[i-1]); bind(0,bloom[i].t); P.up.set({t:0,uGain:.85}); tri(); }
   gl.disable(gl.BLEND);
 }
 function present(cu,cam){ const sc=S.scope>.001;
   to(null); bind(0,cu.t); bind(1,bloom[sc?Math.min(2,bloom.length-1):0].t); bind(2,bloom[bloom.length-1].t);
-  P.fin.use().set({tC:0,tB:1,tE:2,uAuto:fall?ease(clamp(fall.t/5,0,1)):flight.on?clamp((16-flight.ship.r)/12,0,.9):0,uBloom:sc||S.mode?.02:.055,uFade:S.fade,uTime:clock%10,
+  const lens=!sc&&S.mode===0&&flare; bind(3,lens?flare.t:cu.t); bind(4,seen[0].t);
+  P.fin.use().set({tF:3,tX:4,uFlare:lens?.30:0,uGrain:Math.max(1,cv.height/1100),
+    tC:0,tB:1,tE:2,uAuto:fall?ease(clamp(fall.t/5,0,1)):flight.on?clamp((16-flight.ship.r)/12,0,.9):0,uBloom:sc||S.mode?.02:.047,uFade:S.fade,uTime:clock%10,
     uFall:fall?ease(clamp((9-fall.r)/6,0,1)):0,uTide:fall?clamp(1.1/fall.r-.22,0,1.6)*(1+.7*fall.last):0,uFlash:0,
     uScope:S.scope,uSig:1.3/(cam.r*2*cam.ty),uAsp:cv.width/cv.height}); tri(); }
 function render(){
@@ -512,7 +525,7 @@ const sync=()=>{ A=+$('spin').value; S.temp=+$('temp').value; S.rout=+$('disk').
 for (const i of ['spin','temp','disk','beam','jets']) $(i).addEventListener('input',sync); sync();
 
 /* ---------- boot ---------- */
-const jobs=[()=>resize(),bakeNoise,...[0,1,2,3,4,5].map(i=>()=>bakeSky(i))]; let ji=0;
+const jobs=[()=>resize(),bakeNoise,...Array.from({length:24},(_,i)=>()=>bakeSky(i>>2,i&3))]; let ji=0;
 (function boot(){
   try {
     if (!Object.values(P).every(p=>p.done())) return setTimeout(boot,40);
