@@ -132,7 +132,33 @@ float sea(vec2 p){ float t=uSeaT, h=swell(p);
   h+=1.35*sin(p.y*.045+p.x*.013+t*.75)+.9*sin(p.y*.071-p.x*.041+t*.95+1.3)+.5*sin(p.x*.13+p.y*.09+t*1.3);
   return h+.26*sin(p.y*.27-p.x*.17+t*1.8)+.13*sin(p.x*.41+p.y*.33+t*2.3+.7); }
 /* haze colour depends on compass direction only, so sea and sky melt into the same tone */
-vec3 haze(vec3 d){ float a=max(d.z,0.)/max(length(d.xz),1e-3); return uGlow*(.010+.085*pow(a,7.)); }
+vec3 haze(vec3 d){ float a=max(d.z,0.)/max(length(d.xz),1e-3); return uGlow*(.012+.085*pow(a,7.)); }
+/* its slope, exactly; ripples shorter than e fade out */
+vec2 seaSlope(vec2 p,float sw,float e){ float t=uSeaT, d=ridge(p)/uSwell.z, k=d<0.?2.6:.9, a=max(abs(d),1e-4);
+  float g=-sw*k*1.6*pow(a,.6)*sign(d)/uSwell.z; vec2 G=vec2(.0918*cos(p.x*.0027)+.117*cos(p.x*.013)+.10,1.)*g;
+  vec3 c=vec3(cos(p.y*.045+p.x*.013+t*.75),cos(p.y*.071-p.x*.041+t*.95+1.3),cos(p.x*.13+p.y*.09+t*1.3)); float f=exp(-e*e*.05);
+  G+=c.x*vec2(.0176,.0608)+c.y*vec2(-.0369,.0639)+c.z*vec2(.065,.045)*f;
+  return G+f*f*(cos(p.y*.27-p.x*.17+t*1.8)*vec2(-.0442,.0702)+cos(p.x*.41+p.y*.33+t*2.3+.7)*vec2(.0533,.0429)); }
+/* same surface without the smallest ripples, for searching far away */
+float seaFar(vec2 p){ float t=uSeaT; return swell(p)+1.35*sin(p.y*.045+p.x*.013+t*.75)+.9*sin(p.y*.071-p.x*.041+t*.95+1.3); }
+/* a thunderstorm standing on part of the horizon. uBolt: bearing, height, brightness, shape seed */
+uniform vec4 uBolt;
+float cloudR(vec3 q){ vec2 a=textureLod(tNoise,q,0.).rg, b=textureLod(tNoise,q*vec3(2.7,2.7,1.)+.31,0.).rg; return a.r*.62+b.r*.26+(1.-b.g)*.16; }
+vec4 storm(vec3 d,int N){
+  float az=atan(d.x,d.z), el=max(d.y,0.), w=az>0.?az-2.*PI:az; // 0 ahead, running left and round behind to the right
+  float bank=smoothstep(-.26,-.62,w)*smoothstep(-4.75,-3.9,w); if(bank<=0.||el>.62) return vec4(0);
+  float H=bank*(.10+.62*pow(textureLod(tNoise,vec3(w*.23+.07,.37,.5),0.).r,1.6)*smoothstep(-.25,-.75,w)+.06+.20*exp(-pow((w+.78)/.30,2.)));
+  if(el>H*1.05) return vec4(0);
+  float T=1., face=.5-.5*d.z/max(length(d.xz),1e-3); vec3 c=vec3(0), warm=uGlow*(.07+.34*face), cold=vec3(.50,.64,1.)*uBolt.z*2.2;
+  float bd=length(vec2((w-uBolt.x)*.8,el-uBolt.y)); vec2 toL=vec2(-.018*clamp(d.x*2.5,-1.,1.),.030);
+  for(int k=0;k<N;k++){ float z=(float(k)+.5)/float(N); vec3 q=vec3(w*(1.05+z*.35)+uSeaT*.0016+z*.37,el*(1.9+z*.5)-uSeaT*.0022+z*.21,z*.22+uSeaT*.003); float up=el/H, R=cloudR(q);
+    float D=smoothstep(0.,.13,R-.30-.42*up*up); if(D<.01) continue;
+    float s=1.-exp(-D*11./float(N)), lit=clamp(.30+(R-cloudR(q+vec3(toL,0)))*5.5,0.,1.);
+    c+=T*s*(warm*(.03+1.9*lit*lit)*(.25+.75*up)+cold*exp(-bd*bd*30.)*(.10+1.5*lit*lit)*(1.-.5*z)); T*=1.-s; if(T<.03) break; }
+  /* the channel itself, below the cloud */
+  float wig=(textureLod(tNoise,vec3(el*2.1+uBolt.w,uBolt.w,.1),0.).r-.5)*.16+(textureLod(tNoise,vec3(el*9.+uBolt.w,.3,.6),0.).r-.5)*.03;
+  float ln=abs(w-uBolt.x-wig)/max(uPix,.0012); if(el<uBolt.y) c+=vec3(.75,.85,1.)*uBolt.z*uBolt.z*(3.2*exp(-ln*ln*.8)+.22*exp(-ln*.10))*smoothstep(uBolt.y,uBolt.y*.6,el);
+  return vec4(c,1.-T); }
 #endif
 vec3 heat(float g){ float s=log2(g)*1.35; vec3 c=mix(vec3(.93),s>0.?vec3(.03,.22,1.):vec3(1.,.05,.01),clamp(abs(s)*1.3,0.,1.));
   float b=abs(fract(s*5.)-.5); return c*(.55+.45*smoothstep(.02,.10,b)); }
@@ -254,9 +280,9 @@ void main(){
     bool march=!(n.y>0.&&uEye>top);
     /* nothing but the tall swell stands above 3.6 m, so skip the empty air in front of it */
     float sk=n.y<0.?max(uEye-3.6,0.)/-n.y:(uEye>3.6?1e5:.5);
-    if(uSwell.y>2.) sk=min(sk,n.z>.02&&pre>0.?pre/(n.z+.1*abs(n.x)):.5);
+    if(uSwell.y>2.) sk=min(sk,n.z>.02&&pre>0.?pre/(n.z+.1*abs(n.x)):n.z<-.02&&uSwell.x<-760.?(-uSwell.x-740.)/(.1*abs(n.x)-n.z):.5);
     if(sk>8900.) march=n.y<0.; last=t=clamp(sk,.5,8800.);
-    if(march) for(int i=0;i<80;i++){ vec3 q=eye+n*t; float g=q.y-sea(q.xz);
+    if(march) for(int i=0;i<80;i++){ vec3 q=eye+n*t; float g=q.y-(t>260.?seaFar(q.xz):sea(q.xz));
       if(g<.0008*t){ float a=last,b=t; for(int k=0;k<6;k++){ float m=.5*(a+b); vec3 w=eye+n*m; if(w.y<sea(w.xz)) b=m; else a=m; } wt=b; break; }
       last=t; t+=max(g*.6,min(.035*t,38.)+.08); if(t>9000.||(n.y>0.&&q.y>top)) break; }
     if(wt<0. && n.y<0.) wt=9000.;
@@ -264,10 +290,10 @@ void main(){
       tc=uSwell.x/n.z; for(int k=0;k<3;k++) tc-=ridge(n.xz*tc)/(n.z+.1*n.x);
       if(tc>4. && (wt<0.||wt>tc*.985)){ vec2 c=n.xz*tc; float cl=uEye+n.y*tc-uSwell.y*crestX(c.x), k=smoothstep(25.,90.,uSwell.y);
         vec2 w=textureLod(tNoise,vec3(c.x*.0043,cl*.011-uSeaT*.02,uSeaT*.03),0.).rg, v=textureLod(tNoise,vec3(c.x*.034+cl*.012,cl*.05-uSeaT*.09,uSeaT*.05+.5),0.).rg;
-        float hgt=2.5+13.*smoothstep(.42,.66,w.r); spray=k*exp(-max(cl,0.)/hgt)*smoothstep(-5.,0.,cl)*(.12+4.2*pow(v.g*.6+w.g*.4,3.5)); spray=min(spray,.8); } }
+        float hgt=3.+30.*smoothstep(.40,.68,w.r); spray=k*exp(-max(cl,0.)/hgt)*smoothstep(-5.,0.,cl)*(.10+4.6*pow(v.g*.6+w.g*.4,3.2)); spray=min(spray,.85); } }
     if(wt>0.){ vec3 q=eye+n*wt; wy=q.y; float e=.2+wt*.003;
-      vec2 gr=vec2(sea(q.xz+vec2(e,0))-sea(q.xz-vec2(e,0)),sea(q.xz+vec2(0,e))-sea(q.xz-vec2(0,e)))/(2.*e);
       lod=1./(1.+wt*.004); float sw=swell(q.xz), rel=sw/max(uSwell.y*crestX(q.x),1.), tall=smoothstep(20.,80.,uSwell.y);
+      vec2 gr=seaSlope(q.xz,sw,e);
       vec2 r1=textureLod(tNoise,vec3(q.x*.018+uSeaT*.006,q.z*.031+uSeaT*.013,uSeaT*.021),0.).rg, r2=textureLod(tNoise,vec3(q.z*.12+uSeaT*.021,q.x*.075-uSeaT*.011,uSeaT*.04+.4),0.).rg;
       vec2 r3=textureLod(tNoise,vec3(q.x*.31-uSeaT*.03,q.z*.42+uSeaT*.05,uSeaT*.07),0.).rg;
       gr+=((r1-vec2(.5,.62))*.42+(r2-vec2(.5,.62)).yx*.30+(r3-vec2(.5,.62))*.16*lod)*(.35+.65*lod);
@@ -279,17 +305,29 @@ void main(){
       float lace=pow(fs.g*.45+ff.g*.55,3.), cap=smoothstep(.93,1.,rel);
       float gap=smoothstep(.40,.62,textureLod(tNoise,vec3(q.x*.0021+.13,uSeaT*.012,.55),0.).r); // the crest breaks in some places, not others
       foam=tall*(cap*(.10+.9*gap)*smoothstep(.12,.34,lace+.12*cap)+smoothstep(.45,1.,rel)*gap*smoothstep(.20,.42,lace)*.75)+smoothstep(.36,.6,pow(r1.g*.4+r2.g*.3+r3.g*.3,3.))*.25*lod;
+      /* torn foam the crest leaves behind it, drawn out along its path */
+      float back=ridge(q.xz)/uSwell.z; if(back>0.&&back<4.){ vec2 tr=textureLod(tNoise,vec3(q.x*.052+r1.r*.10,q.z*.0065,.45),0.).rg;
+        foam+=tall*smoothstep(0.,.12,back)*exp(-back*.75)*smoothstep(.17,.42,pow(tr.g*.55+r2.g*.25+r3.g*.20,2.6)+.05*lod)*.75; }
       foam=min(foam,1.);
       float thin=pow(smoothstep(.45,1.,rel),2.2)*tall*smoothstep(.02,.35,gr.y);
       float toward=.25+.75*pow(max(n0.z/length(n0.xz),0.),5.);
       body=uGlow*vec3(.0012,.0034,.0042)+vec3(.030,.155,.112)*thin*thin*toward*(.15+2.6*fs.g*ff.g);
       n=reflect(n,N); n.y=abs(n.y)+.003; n=normalize(n); } }
+  /* light is only traced where it will be seen: not behind solid cloud, nor for faint or hazed-out reflections */
+  vec4 st=storm(n,wt>0.?3:7); float see=1.-st.a;
+  if(wt>0.) see*=smoothstep(.030,.075,fres*(1.-foam*.8)*(1.-.93*(1.-exp(-wt/2600.))));
+  /* faint reflections are traced every other frame, in turn, and count double */
+  if(wt>0.&&see>.03){ float w=fres*(1.-foam*.8); if(w<.055){ ivec2 g=ivec2(gl_FragCoord.xy)/2; see*=float((g.x+g.y+int(uFrame))&1)*2.; } }
+  bool quit=see<.03;
 #endif
   vec4 P=uE0-n.x*uE1-n.y*uE2-n.z*uE3;
   vec3 x=uCam,p=P.xyz,dx,dp,dx2,dp2; float pt=P.w,r,r1,dt;
   vec3 col=vec3(0); float T=1.; int i=0; bool out_=false;
   float eP=1.; vec3 xP=uCam; vec3 dir=vec3(0,1,0);
   float dz=h13(vec3(gl_FragCoord.xy,mod(uFrame,64.)*7.));
+#ifdef SEA
+  T=see;
+#endif
   for(;i<uSteps;i++){
     geo(x,p,pt,dx,dp,r,dt);
 #ifndef BIN
@@ -300,7 +338,8 @@ void main(){
     float h=uK*r*(1.+.045*r)/length(dx);
     h=min(h,.3*sqrt(p2/max(dot(dp,dp),1e-12)));
 #ifdef SEA
-    if(wt>0.) h*=1.7; // ripples hide the difference in a reflection
+    if(quit) break;
+    if(wt>0.) h*=2.4; // ripples hide the difference in a reflection
 #endif
     if(i==0) h*=.4+.6*dz;
     geo(x-.5*h*dx,p-.5*h*dp,pt,dx2,dp2,r1,dt);
@@ -321,7 +360,11 @@ void main(){
       if(abs(dy)>1e-5){ float ta=(-Y-x.y)/dy,tb=(Y-x.y)/dy; t0=max(0.,min(ta,tb)); t1=min(1.,max(ta,tb)); }
       else if(abs(x.y)>Y) t1=-1.;
       if(t1>t0){
-        float ds=(t1-t0)*length(x1-x); int N=int(clamp(ds/(hd*.95)+.6,1.,uStream>.001?6.:5.)); float d=ds/float(N);
+        float ds=(t1-t0)*length(x1-x); int N=int(clamp(ds/(hd*.95)+.6,1.,uStream>.001?6.:5.));
+#ifdef SEA
+        if(wt>0.) N=min(N,2);
+#endif
+        float d=ds/float(N);
         for(int j=0;j<N;j++){ float t=mix(t0,t1,(float(j)+dz)/float(N)); vec3 em; float sg;
           medium(mix(x,x1,t),mix(p,p1,t),pt,hd,em,sg);
           float a=1.-exp(-sg*d); col+=T*em*a; T*=1.-a; }
@@ -342,13 +385,13 @@ void main(){
     /* a small dead moon, lit from the side by the disk */
     vec3 md=normalize(vec3(-.60,.50,1.)); float mr=.040; vec3 mo=n-md*dot(n,md); float mq=dot(mo,mo)/(mr*mr);
     if(mq<1. && n.z>0.){ vec3 mN=normalize(mo/mr-md*sqrt(1.-mq)); float cr=textureLod(tNoise,mN*vec3(.35,.35,.3)+.2,0.).r;
-      float li=max(dot(mN,normalize(vec3(.80,-.38,.34))),0.); col=mix(col,uGlow*(li*.8*(.35+1.1*cr)+.003),smoothstep(1.,.93,mq)); }
+      float li=max(dot(mN,normalize(vec3(.80,-.38,.34))),0.); col=mix(col,uGlow*(li*.8*(.35+1.1*cr)+.003),smoothstep(1.,.93,mq)*(1.-st.a)); }
     /* wisps of cloud */
     vec2 cu=n.xz/(up+.09)*vec2(.035,.085); vec2 k0=textureLod(tNoise,vec3(cu+uSeaT*.0008,.2),0.).rg, k1=textureLod(tNoise,vec3(cu*vec2(2.3,3.1)+k0*.12-uSeaT*.0014,.6),0.).rg;
     float cl=smoothstep(.44,.74,k0.r*.62+k1.r*.38)*smoothstep(.02,.10,up)*(1.-smoothstep(.22,.62,up)*.85), tow=pow(max(dot(n,normalize(vec3(.12,.24,1))),0.),6.);
-    col=col*(1.-cl*.60)+uGlow*cl*(.006+.13*tow)*(.25+1.5*k1.g*k1.g);
+    col=col*(1.-cl*.60)+uGlow*cl*(.006+.13*tow)*(.25+1.5*k1.g*k1.g)*(1.-st.a)+st.rgb;
     col=mix(col,haze(n),exp(-up*15.)*.90);
-    if(wt>0.){ col=body+col*fres*(1.-foam*.8)+(uGlow*.085+.003)*foam*(.3+.7*az);
+    if(wt>0.){ col=body+col*fres*(1.-foam*.8)+(uGlow*(.085+.05*max(-n0.z,0.))+.003+vec3(.05,.065,.10)*uBolt.z)*foam*(.3+.7*max(az,-n0.z))+vec3(.0012,.0018,.0030)*uBolt.z;
       float f=1.-exp(-wt/2600.); col=mix(col,haze(n0),f*.93); }
     if(spray>0.) col=mix(col,uGlow*(.03+.85*pow(max(dot(n0,normalize(vec3(.12,.16,1))),0.),14.)),spray*exp(-tc/2600.)); }
 #endif

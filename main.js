@@ -180,6 +180,9 @@ function startWorld(){
   if (!tour) say('An ocean, on a world in orbit. Drag to look around.',5200);
 }
 function endWorld(){ if (!world) return; S.dist=S.tDist=HOME.dist; S.el=HOME.el; world=null; S.yaw=S.pitch=0; S.fade=0; S.touched=clock; document.body.classList.remove('world'); still=0; }
+/* sheet lightning: one double flicker every few seconds, never more than two flashes in a second; a steady faint glow under reduced motion */
+function boltAt(t){ if (calm) return [-1.3,.10,.05,.3]; const P=5.3, i=Math.floor(t/P), r=k=>{ const s=Math.sin(i*127.1+k*311.7)*43758.5453; return s-Math.floor(s); }, u=t-i*P-.4-r(1)*3;
+  const e=u<0?0:Math.exp(-u*9)+(u>.55?.8*Math.exp(-(u-.55)*5):0), w=r(2)<.65?-.50-r(3)*.30:-1.1-r(3)*2.5; return [w,.07+.10*r(4),e*(.5+.6*r(5)),r(6)]; }
 /* one tall swell every 46 seconds; you float, so it lifts you */
 function swellAt(t){ const c=(t+8)%46, z=2300-c*92; return [z, 105*ease(clamp(c/12,0,1))*ease(clamp((46-c)/5,0,1)), 210, 0]; }
 const swellY=(z,h,W)=>{ const d=-z/W; return h*Math.exp(-Math.pow(Math.abs(d),1.6)*(d<0?2.6:.9)); };
@@ -290,7 +293,7 @@ function trace(cam,w,h,j,n){
     uA:A,uRh:merge?1:rh,uRin:rin,uRout:rout,uDisk:S.rout>1?1:0,uTemp:S.temp/1000*(merge?.84:1),uTime:S.time,uK:coarse?.105:.085,uFar:Math.max(42,cam.r*1.15),uPix:2*cam.ty/h,uFrame:n,
     uInside:!merge&&cam.r<rh*1.02?1:0,uBeam:S.beam,uStream:starAge<0?0:clamp((95-starAge)/25,0,1),uSteps:merge?(coarse?200:270):coarse?170:230,uMode:g,tNoise:0,tSky:1,tStream:2,
     uJet:merge?0:S.jet*(A*A/.81)*clamp(1-3*S.scope,0,1)*(1+(starAge>14?1.6*ease(clamp((starAge-14)/8,0,1))*clamp((80-starAge)/40,0,1):0)),uErgo:S.ergo,uRadio:S.scope,uBall:starAge<0?0:1-ease(clamp((starAge-1.5)/7,0,1))});
-  if (world){ const T=planckRGB(S.temp*.95/1000); P0.set({uView:cam.view,uSwell:swellAt(world.t),uSeaT:world.t,uEye:world.eye,uGlow:T}); }
+  if (world){ const T=planckRGB(S.temp*.95/1000); P0.set({uView:cam.view,uSwell:swellAt(world.t),uSeaT:world.t,uEye:world.eye,uGlow:T,uBolt:boltAt(world.t)}); }
   if (merge){ const m=merge, c=Math.cos(m.ph)*m.d, z=Math.sin(m.ph)*m.d;
     P0.set({uB0:[c*M2,0,z*M2,M1],uB1:[-c*M1,0,-z*M1,M2],uMini:S.rout>1?Math.max(.01,Math.min(3.1,.46*m.d))*clamp((m.d-1)/1.2,0,1):0,uOm:m.om,uGW:.16,'uW[0]':waves()}); }
 }
@@ -475,6 +478,6 @@ const jobs=[()=>resize(),bakeNoise,...[0,1,2,3,4,5].map(i=>()=>bakeSky(i))]; let
     if (ji<jobs.length){ jobs[ji++](); $('lb').style.width=100*ji/jobs.length+'%'; return setTimeout(boot,16); }
     render();
   } catch(e){ console.error(e); return fail('The graphics driver refused the simulation: '+String(e.message).slice(0,140)); }
-  $('load').classList.add('off'); setTimeout(()=>{ built(bin); built(seaP); },window.ERGO_TEST?0:1500); window.ERGO={score,mood,bin,seaP,startWorld,endWorld,get world(){return world},startMerge,startTour,endMerge,photo,setErgo,setScope,setSpin,get merge(){return merge},get tour(){return tour},S,render,advance,feed,startFall,resize,hud,get fall(){return fall},get steps(){return lastSteps}}; if (!window.ERGO_TEST) requestAnimationFrame(t=>{ last=t; loop(t); });
+  $('load').classList.add('off'); setTimeout(()=>{ built(bin); built(seaP); },window.ERGO_TEST?0:1500); window.ERGO={bolt:boltAt,score,mood,bin,seaP,startWorld,endWorld,get world(){return world},startMerge,startTour,endMerge,photo,setErgo,setScope,setSpin,get merge(){return merge},get tour(){return tour},S,render,advance,feed,startFall,resize,hud,get fall(){return fall},get steps(){return lastSteps}}; if (!window.ERGO_TEST) requestAnimationFrame(t=>{ last=t; loop(t); });
 })();
 })();
