@@ -92,12 +92,14 @@ gl.bindVertexArray(null); gl.bindBuffer(gl.ARRAY_BUFFER,null);
 const xf = gl.createTransformFeedback(); let cur=0, starAge=-1;
 function feed(){
   const th=S.az+2.2+Math.random()*.5, R=15.5, c=Math.cos(th), s=Math.sin(th), x=[R*c,0,R*s], {f,l}=metric(x);
-  const rh=[c,0,s], ph=[-s,0,c], L=4.45-.95*A, be=L/R; let lo=-1, hi=0;
+  const rh=[c,0,s], ph=[-s,0,c], L=4.32-1.05*A, be=L/R; let lo=-1, hi=0;
   for (let i=0;i<50;i++){ const m=(lo+hi)/2, k=m*dot3(l,rh)+be*dot3(l,ph)+1; (m*m+be*be-f*k*k>0)?lo=m:hi=m; }
-  const p=rh.map((q,i)=>lo*q+be*ph[i]), d=new Float32Array(NP*4);
-  for (let i=0;i<NP;i++){ const q=Math.sqrt(-Math.log(1-Math.random()*.97))*.6, t=Math.random()*TAU;
-    const k=1+.010*(Math.random()+Math.random()+Math.random()-1.5); // the spread in energy that tides give the gas
-    d.set([x[0]+q*Math.cos(t),x[2]+q*Math.sin(t),p[0]*k,p[2]*k],i*4); }
+  const p=rh.map((q,i)=>lo*q+be*ph[i]), d=new Float32Array(NP*4), g=()=>Math.sqrt(-2*Math.log(1-Math.random()*.999))*Math.cos(TAU*Math.random());
+  // a lumpy star: tides draw each lump out into its own filament
+  const lumps=Array.from({length:260},()=>{ const q=1.25*Math.pow(Math.random(),.55), t=Math.random()*TAU, w=.05+.10*Math.random(); return [q*Math.cos(t),q*Math.sin(t),w,1+.045*g()]; });
+  for (let i=0;i<NP;i++){ let a,b,k; if (i%5<3){ const c=lumps[Math.random()*Math.random()*260|0]; a=c[0]+c[2]*g(); b=c[1]+c[2]*g(); k=c[3]+.002*g(); }
+    else { const q=1.4*Math.sqrt(Math.random()), t=Math.random()*TAU; a=q*Math.cos(t); b=q*Math.sin(t); k=1+.05*g(); }
+    d.set([x[0]+a,x[2]+b,p[0]*k,p[2]*k],i*4); }
   gl.bindBuffer(gl.ARRAY_BUFFER,buf[cur]); gl.bufferSubData(gl.ARRAY_BUFFER,0,d); gl.bindBuffer(gl.ARRAY_BUFFER,null); starAge=0; S.rise=(S.el<0?-1:1)*Math.max(Math.abs(S.el),.5); S.intro=99; S.tDist=Math.max(S.tDist,25);
 }
 function simulate(dt){
@@ -107,7 +109,7 @@ function simulate(dt){
     gl.beginTransformFeedback(gl.POINTS); gl.drawArrays(gl.POINTS,0,NP); gl.endTransformFeedback(); gl.bindBufferBase(gl.TRANSFORM_FEEDBACK_BUFFER,0,null); cur=1-cur; }
   gl.bindTransformFeedback(gl.TRANSFORM_FEEDBACK,null); gl.disable(gl.RASTERIZER_DISCARD);
   to(tStream); gl.clearColor(0,0,0,0); gl.clear(gl.COLOR_BUFFER_BIT); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE,gl.ONE);
-  P.splat.use().set({uA:A,uPt:8,uMass:120/NP*8}); gl.bindVertexArray(vao[cur]); gl.drawArrays(gl.POINTS,0,NP); gl.disable(gl.BLEND);
+  P.splat.use().set({uA:A,uPt:6,uMass:120/NP*8*1.75}); gl.bindVertexArray(vao[cur]); gl.drawArrays(gl.POINTS,0,NP); gl.disable(gl.BLEND);
 }
 
 /* ---------- state ---------- */
@@ -212,21 +214,27 @@ function orbitPos(){ const c=Math.cos(S.el); return [S.dist*c*Math.cos(S.az),S.d
 function startFall(){
   closeSheets(); if (fall||busy) return; if (merge) endMerge(); endWorld(); setScope(false); S.scope=0; S.intro=99; const el=Math.abs(S.el); if (el<.13) S.el=(S.el<0?-1:1)*.13;
   const x=orbitPos(), {f,l}=metric(x), q=Math.sqrt(f)/(1+Math.sqrt(f));
-  fall={x,p:l.map(c=>-q*c),t:0,tau:0,stage:0}; S.yaw=S.pitch=0;
+  fall={x,p:l.map(c=>-q*c),t:0,tau:0,stage:0,r:metric(x).r,yaw:0,look:0,mine:true,beat:0,last:0}; S.yaw=S.pitch=0;
   document.body.classList.add('falling'); document.body.classList.remove('idle'); $('hTl').textContent='Elapsed, your clock';
   say('You let go. No engine, only gravity. Drag to look around.');
 }
 function stepFall(dt){
-  const F=fall, a=horizon(A), end=Math.max(1-Math.sqrt(1-A*A)+.04,.42), r0=metric(F.x).r; F.t+=dt;
-  let d=.150*ease(clamp(F.t/3.5,0,1))*Math.pow(r0,1.5)/1.414*dt; const n=Math.ceil(d/(.03*r0))+1; d/=n; F.tau+=d*n;
+  const F=fall; if (F.last>0){ F.last+=dt/1.9; S.fade=1; if (F.last>=1) finish(); return; } // the final collapse
+  const a=horizon(A), end=Math.max(1-Math.sqrt(1-A*A)+.04,.42), r0=metric(F.x).r; F.t+=dt;
+  let d=.150*ease(clamp(F.t/3.5,0,1))*Math.pow(r0,1.5)/1.414*dt*(1-.5*ease(clamp((a*1.15-r0)/.35,0,1))); const n=Math.ceil(d/(.03*r0))+1; d/=n; F.tau+=d*n;
   for (let i=0;i<n;i++){ const k=deriv(F.x,F.p,-1), m=deriv(F.x.map((c,j)=>c+.5*d*k.dx[j]),F.p.map((c,j)=>c+.5*d*k.dp[j]),-1);
     F.x=F.x.map((c,j)=>c+d*m.dx[j]); F.p=F.p.map((c,j)=>c+d*m.dp[j]); }
-  const r=metric(F.x).r;
+  const r=F.r=metric(F.x).r;
+  /* past the horizon, turn to face the universe left behind, unless the player is steering */
+  if (Math.abs(S.yaw-F.yaw)>1e-6) F.mine=false;
+  if (F.mine){ if (r<a*.99) F.look=Math.min(1,F.look+dt/3.4); S.yaw=F.yaw=Math.PI*ease(F.look); }
+  if (r<5){ F.beat-=dt; if (F.beat<0){ F.beat=mix(.32,1.1,clamp(r/5,0,1)); try { navigator.vibrate&&navigator.vibrate(18); } catch(e){} } }
   if (F.stage===0&&r<7){ F.stage=1; say('Gas this close is orbiting at more than a third of the speed of light.'); }
   if (F.stage===1&&r<4.2){ F.stage=2; say('The sky is folding up around you.'); }
-  if (F.stage===2&&r<a){ F.stage=3; say('That was the event horizon. You felt nothing. Every path now leads inward.',6000); buzz(); }
-  S.fade=clamp((r-end)/.22,0,1);
-  if (r<=end||!isFinite(r)||F.t>60) finish();
+  if (F.stage===2&&r<a){ F.stage=3; say('That was the event horizon. You felt nothing. Every path now leads inward.',3400); buzz(); }
+  if (F.stage===3&&F.look>.72){ F.stage=4; say('Behind you, everything you have ever known.',3000); }
+  S.fade=1;
+  if (!isFinite(r)||F.t>60) finish(); else if (r<=end){ F.last=1e-3; $('say').classList.remove('on'); }
 }
 function finish(){ const sec=fall.tau*4.925e-6*1e7; fall.over=true; $('say').classList.remove('on');
   $('endT').textContent=`Around a black hole of 10 million Suns, that fall would last ${sec<120?Math.round(sec)+' seconds':(sec/60).toFixed(0)+' minutes'} on your own watch. Someone far away would never see you cross.`;
@@ -240,7 +248,9 @@ function camera(){
   if (!fall){ x=orbitPos(); F=unit(x.map(c=>-c)); u=[0,0,0,1]; }
   else { x=fall.x; F=unit(x.map(c=>-c)); const w=ease(clamp(fall.t/4,0,1)), {f,l}=metric(x), pt=-1, L=dot3(l,fall.p)-pt;
     const up=[...fall.p.map((c,i)=>c-f*L*l[i]),f*L-pt]; const s=f<.98?1/Math.sqrt(1-f):0;
-    u=up.map((c,i)=>c*w+(i===3?s*(1-w):0)); if (w>=1) u=up; ty=mix(ty,Math.max(.85,asp<1?.62/asp:.85),ease(clamp(fall.t/14,0,1))); roll*=1-.7*w; }
+    u=up.map((c,i)=>c*w+(i===3?s*(1-w):0)); if (w>=1) u=up; ty=mix(ty,Math.max(.85,asp<1?.62/asp:.85),ease(clamp(fall.t/14,0,1))); roll*=1-.7*w;
+    ty=mix(ty,asp>1?1.2:1.75,ease(clamp((3.4-fall.r)/2.1,0,1)))*Math.exp(3.6*fall.last*fall.last);
+    if (!calm){ const q=.006*clamp(1.6/fall.r-.4,0,2.2); roll+=q*(Math.sin(clock*13.1)+Math.sin(clock*21.7)); } }
   if (world){ // the planet's own level frame; the shader turns the view inside it
     const R0=unit(cross(F,[0,1,0])), U0=cross(R0,F), c=Math.cos(TILT), s=Math.sin(TILT), R1=R0.map((q,i)=>q*c+U0[i]*s), U1=U0.map((q,i)=>q*c-R0[i]*s), ce=Math.cos(.27), se=Math.sin(.27);
     const Fh=F.map((q,i)=>q*ce-U1[i]*se), Uh=U1.map((q,i)=>q*ce+F[i]*se), y=S.yaw, p=S.pitch+(asp<1?.20:.17), cy=Math.cos(y),sy=Math.sin(y),cp=Math.cos(p),sp=Math.sin(p); ty=asp>1?.46:mix(.46,.62,tall);
@@ -261,7 +271,7 @@ function trace(cam,w,h,j,n){
   P0.use().set({uRes:[w,h],uTan:cam.tan,uJit:[halton(j,2)-.5,halton(j,3)-.5],uCam:cam.x,uE0:cam.e[0],uE1:cam.e[1],uE2:cam.e[2],uE3:cam.e[3],
     uA:A,uRh:merge?1:rh,uRin:rin,uRout:rout,uDisk:S.rout>1?1:0,uTemp:S.temp/1000*(merge?.84:1),uTime:S.time,uK:coarse?.105:.085,uFar:Math.max(42,cam.r*1.15),uPix:2*cam.ty/h,uFrame:n,
     uInside:!merge&&cam.r<rh*1.02?1:0,uBeam:S.beam,uStream:starAge<0?0:clamp((95-starAge)/25,0,1),uSteps:merge?(coarse?200:270):coarse?170:230,uMode:g,tNoise:0,tSky:1,tStream:2,
-    uJet:merge?0:S.jet*(A*A/.81)*clamp(1-3*S.scope,0,1)*(1+(starAge>14?1.6*ease(clamp((starAge-14)/8,0,1))*clamp((80-starAge)/40,0,1):0)),uErgo:S.ergo,uRadio:S.scope});
+    uJet:merge?0:S.jet*(A*A/.81)*clamp(1-3*S.scope,0,1)*(1+(starAge>14?1.6*ease(clamp((starAge-14)/8,0,1))*clamp((80-starAge)/40,0,1):0)),uErgo:S.ergo,uRadio:S.scope,uBall:starAge<0?0:1-ease(clamp((starAge-1.5)/7,0,1))});
   if (world){ const T=planckRGB(S.temp*.95/1000); P0.set({uView:cam.view,uSwell:swellAt(world.t),uSeaT:world.t,uEye:world.eye,uGlow:T}); }
   if (merge){ const m=merge, c=Math.cos(m.ph)*m.d, z=Math.sin(m.ph)*m.d;
     P0.set({uB0:[c*M2,0,z*M2,M1],uB1:[-c*M1,0,-z*M1,M2],uMini:S.rout>1?Math.max(.01,Math.min(3.1,.46*m.d))*clamp((m.d-1)/1.2,0,1):0,uOm:m.om,uGW:.16,'uW[0]':waves()}); }
@@ -276,6 +286,7 @@ function blur(src,scope){
 function present(cu,cam){ const sc=S.scope>.001;
   to(null); bind(0,cu.t); bind(1,bloom[sc?Math.min(2,bloom.length-1):0].t); bind(2,bloom[bloom.length-1].t);
   P.fin.use().set({tC:0,tB:1,tE:2,uAuto:fall?ease(clamp(fall.t/5,0,1)):0,uBloom:sc||S.mode?.02:.055,uFade:S.fade,uTime:clock%10,
+    uFall:fall?ease(clamp((9-fall.r)/6,0,1)):0,uTide:fall?clamp(1.1/fall.r-.22,0,1.6)*(1+2*fall.last):0,uFlash:fall&&!calm?ease(clamp((fall.last-.6)/.38,0,1)):0,
     uScope:S.scope,uSig:1.3/(cam.r*2*cam.ty),uAsp:cv.width/cv.height}); tri(); }
 function render(){
   const cam=camera(), key=cam.x.map(c=>c.toFixed(3)).join()+S.yaw.toFixed(3)+S.pitch.toFixed(3);
