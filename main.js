@@ -48,6 +48,7 @@ const P = { trace:prog(FULL_VS,TRACE_FS), noise:prog(FULL_VS,NOISE_FS), sky:prog
 
 /* The two-hole and ocean tracers are extra builds of the same shader, compiled once the page is already running */
 const variant=k=>{ let p=null; return ()=>p||(p=prog(FULL_VS,TRACE_FS.replace(HEAD,HEAD+'#define '+k+'\n'))); }, bin=variant('BIN'), seaP=variant('SEA');
+const rayP=variant('RAY');
 const built=f=>{ try { return f().done(); } catch(e){ return false; } };
 
 /* ---------- baked textures ---------- */
@@ -355,13 +356,14 @@ function flareSet(rin,rout){ const h=n=>{ const q=Math.sin(n*127.1+3.7)*43758.54
 /* uniforms for one traced frame of any size */
 function trace(cam,w,h,j,n){
   if (world&&world.worm) return traceWorm(cam,w,h,j,n);
-  const rh=horizon(A), P0=merge?bin():world?seaP():P.trace;
+  const rh=horizon(A), P0=merge?bin():world?seaP():light.on?rayP():P.trace; if (light.on) bind(3,light.tex());
   bind(0,tNoise,gl.TEXTURE_3D); bind(1,tSky,gl.TEXTURE_CUBE_MAP); bind(2,tStream.t);
   const rin=merge?merge.cav:Math.max(isco(A),S.cav), rout=merge?Math.max(S.rout,23.5):Math.max(S.rout,rin+1,Math.min(23.5,S.cav*1.8)), g=S.scope>.02&&S.mode===0?3:S.mode;
   P0.use().set({uRes:[w,h],uTan:cam.tan,uJit:[halton(j,2)-.5,halton(j,3)-.5],uCam:cam.x,uE0:cam.e[0],uE1:cam.e[1],uE2:cam.e[2],uE3:cam.e[3],
     uA:A,uRh:merge?1:rh,uRin:rin,uRout:rout,uDisk:S.rout>1?1:0,'uFl[0]':flareSet(rin,rout),'uFz[0]':flZ,uTemp:S.temp/1000*(merge?.76:1),uTime:S.time,uK:coarse?.105:.085,uFar:Math.max(42,cam.r*1.15),uPix:2*cam.ty/h,uFrame:n,
     uInside:!merge&&cam.r<rh*1.02?1:0,uBeam:S.beam,uStream:starAge<0?0:clamp((95-starAge)/25,0,1)*gasIn(),uSteps:merge?(coarse?200:270):coarse?170:230,uMode:g,tNoise:0,tSky:1,tStream:2,
     uJet:merge?0:S.jet*(A*A/.81)*clamp(1-3*S.scope,0,1)*(1+(starAge>14?1.6*ease(clamp((starAge-14)/8,0,1))*clamp((80-starAge)/40,0,1):0)),uErgo:S.ergo,uRadio:S.scope,...starUniforms()});
+  if (light.on) P0.set({tPlane:3,uDisk:0,uJet:0});
   if (world){ const T=planckRGB(S.temp*.95/1000); P0.set({uView:cam.view,uSwell:swellAt(world.t),uSeaT:world.t,uEye:world.eye,uGlow:T,uBolt:boltAt(world.t)}); }
   if (merge){ const m=merge, c=Math.cos(m.ph)*m.d, z=Math.sin(m.ph)*m.d;
     P0.set({uB0:[c*M2,0,z*M2,M1],uB1:[-c*M1,0,-z*M1,M2],uMini:S.rout>1?Math.max(.01,Math.min(3.1,.60*m.d))*clamp((m.d-1.2)/.8,0,1):0,uOm:m.om,uGW:.16+.24*(m.tm<0?ease(clamp((3.6-m.d)/1.7,0,1)):clamp((75-m.t+m.tm)/25,0,1)),'uW[0]':waves()}); }
@@ -390,10 +392,10 @@ function render(){
   const cam=camera(), key=cam.x.map(c=>c.toFixed(3)).join()+S.yaw.toFixed(3)+S.pitch.toFixed(3);
   still=key===prevKey?still+1:0; prevKey=key; frameN++;
   const at=[...cam.x,S.yaw*20,S.pitch*20], step=render.at?Math.hypot(...at.map((c,i)=>c-render.at[i]))/cam.r:1; render.at=at; const moving=still<2, drift=moving&&step<.0012&&!merge&&!world&&!fall&&!flight.on; // slow drift can keep more history
-  const j=frameN%16+1, jit=[halton(j,2)-.5,halton(j,3)-.5], now=world&&world.worm?null:maps[frameN%2], was=maps[(frameN+1)%2], re=!!now&&mapOK&&frameN>3&&S.mode!==2;
-  to(now||rt[0]); trace(cam,W,Hh,j,frameN); gpuBegin(); tri(); gpuEnd();
+  const j=frameN%16+1, jit=[halton(j,2)-.5,halton(j,3)-.5], now=world&&world.worm?null:maps[frameN%2], was=maps[(frameN+1)%2], re=!!now&&mapOK&&frameN>3&&S.mode!==2&&!light.on;
+  light.draw(); to(now||rt[0]); trace(cam,W,Hh,j,frameN); gpuBegin(); tri(); gpuEnd();
   const cu=rt[1+frameN%2], hi=rt[1+(frameN+1)%2];
-  bind(0,rt[0].t); bind(1,hi.t); if (now){ bind(2,now.t); bind(3,was.t); } to(cu); P.taa.use().set({tCur:0,tHist:1,tSrc:2,tOld:3,uRe:re?1:0,uA:A,uDt:S.time-lastTime,uJd:[lastJit[0]-jit[0],lastJit[1]-jit[1]],uMix:frameN<3?1:merge?.5:world?.3:drift?.2:moving?.24:.14,uSoft:world?.12:drift?.22:moving||merge?.0:.35}); tri();
+  bind(0,rt[0].t); bind(1,hi.t); if (now){ bind(2,now.t); bind(3,was.t); } to(cu); P.taa.use().set({tCur:0,tHist:1,tSrc:2,tOld:3,uRe:re?1:0,uA:A,uDt:S.time-lastTime,uJd:[lastJit[0]-jit[0],lastJit[1]-jit[1]],uMix:frameN<3?1:merge?.5:world||light.on?.3:drift?.2:moving?.24:.14,uSoft:world?.12:drift?.22:moving||merge?.0:.35}); tri();
   lastJit=jit; lastTime=S.time; mapOK=!!now;
   const fx=fall?plunge(cu):cu; blur(fx,S.scope>.001);
   if (frameN%45===20){ const src=bloom[bloom.length-1], n=src.w*src.h, px4=new Float32Array(n*4); to(src); gl.readPixels(0,0,src.w,src.h,gl.RGBA,gl.FLOAT,px4); let t=0; for(let i=3;i<px4.length;i+=4) t+=px4[i]; lastSteps=t/n*256; }
@@ -433,11 +435,12 @@ function advance(dt){
   near('jet',S.jets,.7); near('ergo',S.ergoOn?1:0,2.2); if (S.scopeOn) S.scope=Math.min(1,S.scope+dt*.6); else S.scope=Math.max(0,S.scope-dt*.28);
   if (S.cav){ S.cav*=Math.exp(-dt*.12); if (S.cav<isco(A)) S.cav=0; }
   if (merge){ stepMerge(dt); }
+  light.step(dt); $('light').disabled=!built(rayP);
   if (fall){ if (!fall.over) stepFall(dt); }
   else if (flight.on){ if (S.fade<1) S.fade=Math.min(1,S.fade+dt*.7); flight.step(dt); }
   else {
     if (tour) stepTour(dt); if (fall) return; if (world) stepWorld(dt);
-    const idle=tour||world?0:clock-S.touched; if (S.intro<6) S.intro+=dt;
+    const idle=tour||world||light.on?0:clock-S.touched; if (S.intro<6) S.intro+=dt;
     if (S.fade<1) S.fade=Math.min(1,S.fade+dt*.7);
     S.dist+= (S.tDist-S.dist)*(1-Math.exp(-dt*(idle>50||S.intro<6?.95:7)));
     if (!tour&&idle>50&&S.intro<6) S.el+=(HOME.el-S.el)*(1-Math.exp(-dt*.95));
@@ -556,11 +559,18 @@ $('bSnd').onclick=toggleSound; $('merge').onclick=startMerge; $('tour').onclick=
 $('fly').onclick=startFlight;
 $('ergo').onchange=e=>setErgo(e.target.checked); $('scope').onchange=e=>setScope(e.target.checked);
 $('mode').onclick=e=>{ const m=e.target.dataset.m; if (m===undefined) return; setScope(false); S.scope=0; setMode(+m); };
-addEventListener('keydown',e=>{ if (e.metaKey||e.ctrlKey||e.altKey||e.repeat||e.target.tagName==='INPUT'||busy) return; const k={t:'tour',f:'fall',s:'feed',m:'merge',w:'world',h:'worm',g:'fly',p:'bPic'}[e.key.toLowerCase()];
+addEventListener('keydown',e=>{ if (e.metaKey||e.ctrlKey||e.altKey||e.repeat||e.target.tagName==='INPUT'||busy) return; const k={t:'tour',f:'fall',s:'feed',m:'merge',w:'world',l:'light',h:'worm',g:'fly',p:'bPic'}[e.key.toLowerCase()];
   if (k&&!fall&&!tour&&!$(k).disabled) $(k).click(); if (e.key==='Escape'){ if (tour) endTour(); else endWorld(); } });
 const sync=()=>{ A=+$('spin').value; S.temp=+$('temp').value; S.rout=+$('disk').value; S.beam=$('beam').checked?1:0; S.jets=$('jets').checked?1:0;
   $('oS').textContent=Math.round(A*100)+'% of maximum'; $('oT').textContent=S.temp.toLocaleString()+' K'; $('oD').textContent=S.rout>1?S.rout+' M':'Off'; };
 for (const i of ['spin','temp','disk','beam','jets']) $(i).addEventListener('input',sync); sync();
+
+/* ---------- bend light (light.js) ---------- */
+const light=makeLight({gl,S,$,cv,prog,tex,to,coarse,calm,say,A:()=>A,spin:setSpin,sheets:closeSheets,ok:()=>!fall&&!tour&&!busy&&built(rayP),taken:()=>!!(fall||merge||world||tour||flight.on),
+  clear(){ if (merge) endMerge(); endWorld(); if (flight.on) endFlight(); closeSheets(); starAge=-1; setMode(0); setScope(false); S.scope=0; setErgo(false); S.ergo=0; S.cav=0; still=0; }, done(){ still=0; S.touched=clock; lastUI=clock; },
+  pick(u,v){ const c=camera(), d=unit([u*c.tan[0],v*c.tan[1],1]), q=[0,1,2,3].map(i=>c.e[0][i]-d[0]*c.e[1][i]-d[1]*c.e[2][i]-d[2]*c.e[3][i]); let x=c.x, p=q.slice(0,3);
+    for (let i=0;i<160;i++){ const k=deriv(x,p,q[3]), r=metric(x).r; if (r<horizon(A)*1.03) return [0,0]; const h=.07*r/len(k.dx), m=deriv(x.map((s,j)=>s-.5*h*k.dx[j]),p.map((s,j)=>s-.5*h*k.dp[j]),q[3]), y=x.map((s,j)=>s-h*m.dx[j]);
+      if (x[1]*y[1]<0){ const t=x[1]/(x[1]-y[1]); return [mix(x[0],y[0],t),mix(x[2],y[2],t)]; } p=p.map((s,j)=>s-h*m.dp[j]); x=y; if (len(x)>70) return null; } return null; }});
 
 /* ---------- boot ---------- */
 const jobs=[()=>resize(),bakeNoise,...Array.from({length:24},(_,i)=>()=>bakeSky(i>>2,i&3))]; let ji=0;
@@ -570,6 +580,6 @@ const jobs=[()=>resize(),bakeNoise,...Array.from({length:24},(_,i)=>()=>bakeSky(
     if (ji<jobs.length){ jobs[ji++](); $('lb').style.width=100*ji/jobs.length+'%'; return setTimeout(boot,16); }
     render();
   } catch(e){ console.error(e); return fail('The graphics driver refused the simulation: '+String(e.message).slice(0,140)); }
-  $('load').classList.add('off'); setTimeout(()=>{ built(bin); built(seaP); built(wormP); },window.ERGO_TEST?0:1500); window.ERGO={bolt:boltAt,flight,startFlight,endFlight,wormP,startWorm,score,mood,bin,seaP,startWorld,endWorld,get world(){return world},startMerge,startTour,endMerge,photo,setErgo,setScope,setSpin,get merge(){return merge},get tour(){return tour},S,render,advance,feed,startFall,resize,hud,get fall(){return fall},get ball(){return ball},age:()=>starAge,get steps(){return lastSteps}}; if (!window.ERGO_TEST) requestAnimationFrame(t=>{ last=t; loop(t); });
+  $('load').classList.add('off'); setTimeout(()=>{ built(bin); built(seaP); built(wormP); },window.ERGO_TEST?0:1500); window.ERGO={light,rayP,flight,startFlight,endFlight,wormP,startWorm,score,mood,bin,seaP,startWorld,endWorld,get world(){return world},startMerge,startTour,endMerge,photo,setErgo,setScope,setSpin,get merge(){return merge},get tour(){return tour},S,render,advance,feed,startFall,resize,hud,get fall(){return fall},get ball(){return ball},age:()=>starAge,get steps(){return lastSteps}}; if (!window.ERGO_TEST) requestAnimationFrame(t=>{ last=t; loop(t); });
 })();
 })();

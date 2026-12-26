@@ -14,6 +14,7 @@ Drag to orbit, pinch or scroll to zoom, feed it a star, collide two, or fall in.
 - **Telescope view.** The same scene, blurred and coloured like an Event Horizon Telescope image.
 - **Stars as points.** Lensing changes their brightness and position, not their shape.
 - **4K stills.** The camera button renders 24 samples per pixel and saves a PNG.
+- **Bend light.** Fire a fan of photons past the hole and drag to aim. Paths are Kerr geodesics solved live, then seen through curved space again by the ray tracer.
 - **A wormhole.** Fly through an Ellis wormhole into another galaxy's sky, with every ray traced through the throat (`wormhole.js`). Allowed on paper, never observed.
 - **Post-processing.** HDR, temporal accumulation, bloom, ACES tone mapping and adaptive resolution.
 
