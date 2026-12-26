@@ -142,6 +142,10 @@ void medium(vec3 x, vec3 p, float pt, float hd, out vec3 em, out float sig){
   float R2=dot(x.xz,x.xz), rd=sqrt(max(R2-uA*uA,.01));
   float edge=smoothstep(uRin*.93,uRin*1.22,rd)*(1.-smoothstep(uRout*.5,uRout,rd))*uDisk;
   float v=x.y/hd;
+#ifdef BIN
+  /* passing waves squeeze and lift the gas ring in an outgoing spiral (strength exaggerated) */
+  float R0=sqrt(R2), gwv=0.; if(R0<48.){ int k=int(R0); vec2 W=mix(uW[k],uW[k+1],fract(R0)), e=x.xz/max(R0,.2); gwv=dot(W,vec2(e.x*e.x-e.y*e.y,2.*e.x*e.y))*smoothstep(3.,8.,R0); v-=clamp(gwv*1.6,-.6,.6); }
+#endif
   if(edge>.001 && abs(v)<1.8){
     /* two copies of the pattern, each sheared by the orbit and faded out before it winds up too far */
     float om=1./(pow(rd,1.5)+uA), ph=atan(x.z,x.x)/(2.*PI), T=64.;
@@ -155,6 +159,9 @@ void medium(vec3 x, vec3 p, float pt, float hd, out vec3 em, out float sig){
     float den=pow(smoothstep(.35,.64,m),1.6)*2.3+.02;
     den*=.07+3.9*pow(smoothstep(.22,.92,fil)*1.05,2.5);
     den*=exp(-v*v*1.4)*edge;
+#ifdef BIN
+    den*=max(.12,1.+3.4*gwv);
+#endif
     float pr=pow(uRin/rd,.75)*pow(max(1.-sqrt(uRin*.90/max(rd,uRin*.901)),0.),.25)/.488;
     float g=shift(x,om*vec3(-x.z,0,x.x),p,pt);
     if(uMode==1) em=heat(g)*.55;
@@ -180,11 +187,21 @@ void medium(vec3 x, vec3 p, float pt, float hd, out vec3 em, out float sig){
   for(int k=0;k<2;k++){ vec4 B=k==0?uB0:uB1; vec3 q=x-B.xyz; float R=length(q.xz), u=R/(2.*B.w);
     if(R<uMini && u>.9){
       float h2=.05*R+.035, z=q.y/h2, om=sqrt(B.w/(R*R*R))*.85, ph=atan(q.z,q.x)/(2.*PI);
-      vec2 n=textureLod(tNoise,vec3((ph-uTime*.05+log(R)*.35)*2.,R*.33+B.w*9.,.3),0.).rg;
-      float den=exp(-z*z*1.4)*smoothstep(.9,1.35,u)*(1.-smoothstep(uMini*.55,uMini,R))*(.25+5.*pow(n.g,3.));
+      vec4 n=textureLod(tNoise,vec3((ph-uTime*.05+log(R)*.35)*2.,R*.33+B.w*9.,.3),0.), n2=textureLod(tNoise,vec3((ph-uTime*.05+log(R)*.8)*4.,R*.9+B.w*5.,.7),0.);
+      n.g=n.g*.45+n2.g*.55;
+      float den=exp(-z*z*1.4)*smoothstep(.9,1.35,u)*(1.-smoothstep(uMini*.55,uMini,R))*(.12+8.*pow(n.g,4.));
       vec3 v=om*vec3(-q.z,0,q.x)+uOm*vec3(-B.z,0,B.x);
       float g=shift(x,v,p,pt), gb=mix(1.,g,uBeam), ss=den*7.;
-      em+=ss*(uMode==1?heat(g)*.6:pow(planck((8.5/sqrt(u))*gb),vec3(1.4))*pow(gb,3.)*3.2/u); sig+=ss; } }
+      em+=ss*(uMode==1?heat(g)*.6:pow(planck((10.5/sqrt(u))*gb),vec3(1.3))*pow(gb,3.)*(1.+7.*uOm)*(.45+2.2*n.g)*3.6/u); sig+=ss; } }
+  /* streams: gas peeled off the ring, trailing behind each hole and spiralling in (shape modelled) */
+  if(uMini>.02 && abs(v)<1.8 && R0<uRin*1.25) for(int k=0;k<2;k++){ vec4 B=k==0?uB0:uB1; float Rk=length(B.xz), s=(R0-Rk)/max(uRin*1.1-Rk,.5); if(s<.02) continue;
+    vec2 h=B.xz/Rk; float lag=1.9*pow(s,.75), c=cos(lag), sn=sin(lag); vec2 q=vec2(dot(x.xz,h),dot(x.xz,vec2(-h.y,h.x))); q=vec2(q.x*c-q.y*sn,q.x*sn+q.y*c);
+    float a=atan(q.y,q.x)*R0, w=.30+1.5*s*s; if(abs(a)>2.6*w) continue;
+    vec2 n=textureLod(tNoise,vec3(a*.30/w+B.w*3.,s*.30+uTime*.018,.4),0.).rg, n3=textureLod(tNoise,vec3(a*.75/w+B.w*7.,s*.7+uTime*.03,.8),0.).rg; n.g=n.g*.5+n3.g*.5;
+    float den=exp(-a*a/(w*w))*exp(-v*v*1.4)*smoothstep(.02,.12,s)*(1.-smoothstep(.95,1.15,s))*(.04+11.*pow(n.g,5.))*smoothstep(.02,.8,uMini);
+    vec3 vel=mix(uOm,1./pow(max(R0,1.5),1.5),s)*.9*vec3(-x.z,0,x.x)-.22*vec3(x.x,0,x.z)/max(R0,.5);
+    float g=shift(x,vel,p,pt), gb=mix(1.,g,uBeam), ss=den*3.4/hd*.16;
+    em+=ss*(uMode==1?heat(g)*.6:pow(planck(mix(7.5,uTemp,smoothstep(0.,.8,s))*gb),vec3(1.6))*pow(gb,3.)*mix(2.2,.6,s)*(.35+1.6*n.g*n.g)); sig+=ss; }
 #endif
   if(sig>0.) em/=sig;
 }

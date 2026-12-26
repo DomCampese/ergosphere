@@ -141,15 +141,20 @@ function setSpin(v){ $('spin').value=v; sync(); }
 function startMerge(){
   if (merge||fall||!binReady()) return; endWorld(); closeSheets(); starAge=-1; S.rise=0; S.intro=99; S.fade=0; S.vAz=S.vEl=0; setMode(0); setScope(false); setErgo(false);
   S.dist=S.tDist=36; S.el=.42; setSpin(0);
-  merge={d:8.6,ph:0,om:0,t:0,tm:-1,amp:0,hist:[],acc:0,cav:13,wave:[],stage:0}; for (let i=0;i<WN*2+4;i++) merge.hist.push([0,0]);
+  merge={d:8.6,ph:0,om:0,t:0,tm:-1,amp:0,hist:[],acc:0,cav:13,wave:[],stage:0,born:clock}; for (let i=0;i<WN*2+4;i++) merge.hist.push([0,0]);
   document.body.classList.add('merging'); say('Two black holes, 36 and 29 times the mass of the Sun, locked in orbit.',6000);
 }
+/* the camera closes in with them, then backs away; touching the view hands it over */
+function mergeCam(dt){ const m=merge; if (S.touched>m.born) return; const since=m.tm<0?0:m.t-m.tm, k=ease(clamp((8.6-m.d)/6.4,0,1)), out=ease(clamp((since-3)/42,0,1));
+  S.dist=S.tDist=mix(mix(34,20,k),28,out); S.el=mix(mix(.40,.62,k),.40,out); if (!tour&&!calm) S.az+=dt*.035; }
 function stepMerge(dt){
-  const m=merge, slow=ease(clamp((m.d-2.2)/3.5,0,1)), rate=mix(7.5,21,slow)*(m.tm<0?1:mix(1,1.7,clamp((m.t-m.tm)/50,0,1)));
+  // the clock slows as they close, so the last orbits and the ringing can be seen
+  const m=merge, slow=ease(clamp((m.d-2)/4.6,0,1)), rate=mix(4.6,21,slow)*(m.tm<0?1:mix(1,2.8,ease(clamp((m.t-m.tm-8)/40,0,1))));
+  mergeCam(dt);
   let T=dt*rate; S.time+=T*.8; m.rate=rate; const n=Math.max(1,Math.ceil(T/.1)), h=T/n;
   for (let i=0;i<n;i++){
     m.t+=h; m.om=Math.min(Math.pow(m.d,-1.5),QNM/2);
-    m.d-=h*Math.min(12.8*M1*M2/(m.d**3), .17*m.d); m.ph+=m.om*h;
+    m.d-=h*Math.min(12.8*M1*M2/(m.d**3), (m.d>1.1?.17:1/DAMP)*m.d); m.ph+=m.om*h;
     if (m.tm<0&&m.d<1.9){ m.tm=m.t; m.peak=1/m.d; buzz(); }
     m.amp=m.tm<0?1/m.d:m.peak*Math.exp(-(m.t-m.tm)/DAMP);
     m.amp*=Math.min(1,m.t/30); m.acc+=h;
@@ -287,12 +292,12 @@ function trace(cam,w,h,j,n){
   bind(0,tNoise,gl.TEXTURE_3D); bind(1,tSky,gl.TEXTURE_CUBE_MAP); bind(2,tStream.t);
   const rin=merge?merge.cav:Math.max(isco(A),S.cav), rout=merge?Math.max(S.rout,23.5):Math.max(S.rout,rin+1,Math.min(23.5,S.cav*1.8)), g=S.scope>.02&&S.mode===0?3:S.mode;
   P0.use().set({uRes:[w,h],uTan:cam.tan,uJit:[halton(j,2)-.5,halton(j,3)-.5],uCam:cam.x,uE0:cam.e[0],uE1:cam.e[1],uE2:cam.e[2],uE3:cam.e[3],
-    uA:A,uRh:merge?1:rh,uRin:rin,uRout:rout,uDisk:S.rout>1?1:0,uTemp:S.temp/1000*(merge?.84:1),uTime:S.time,uK:coarse?.105:.085,uFar:Math.max(42,cam.r*1.15),uPix:2*cam.ty/h,uFrame:n,
+    uA:A,uRh:merge?1:rh,uRin:rin,uRout:rout,uDisk:S.rout>1?1:0,uTemp:S.temp/1000*(merge?.76:1),uTime:S.time,uK:coarse?.105:.085,uFar:Math.max(42,cam.r*1.15),uPix:2*cam.ty/h,uFrame:n,
     uInside:!merge&&cam.r<rh*1.02?1:0,uBeam:S.beam,uStream:starAge<0?0:clamp((95-starAge)/25,0,1),uSteps:merge?(coarse?200:270):coarse?170:230,uMode:g,tNoise:0,tSky:1,tStream:2,
     uJet:merge?0:S.jet*(A*A/.81)*clamp(1-3*S.scope,0,1)*(1+(starAge>14?1.6*ease(clamp((starAge-14)/8,0,1))*clamp((80-starAge)/40,0,1):0)),uErgo:S.ergo,uRadio:S.scope,uBall:starAge<0?0:1-ease(clamp((starAge-1.5)/7,0,1))});
   if (world){ const T=planckRGB(S.temp*.95/1000); P0.set({uView:cam.view,uSwell:swellAt(world.t),uSeaT:world.t,uEye:world.eye,uGlow:T}); }
   if (merge){ const m=merge, c=Math.cos(m.ph)*m.d, z=Math.sin(m.ph)*m.d;
-    P0.set({uB0:[c*M2,0,z*M2,M1],uB1:[-c*M1,0,-z*M1,M2],uMini:S.rout>1?Math.max(.01,Math.min(3.1,.46*m.d))*clamp((m.d-1)/1.2,0,1):0,uOm:m.om,uGW:.16,'uW[0]':waves()}); }
+    P0.set({uB0:[c*M2,0,z*M2,M1],uB1:[-c*M1,0,-z*M1,M2],uMini:S.rout>1?Math.max(.01,Math.min(3.1,.60*m.d))*clamp((m.d-1.2)/.8,0,1):0,uOm:m.om,uGW:.16+.24*(m.tm<0?ease(clamp((3.6-m.d)/1.7,0,1)):clamp((75-m.t+m.tm)/25,0,1)),'uW[0]':waves()}); }
 }
 function blur(src,scope){
   P.down.use(); bloom.forEach((b,i)=>{ to(b); bind(0,src.t); P.down.set({t:0,uFirst:i||scope?0:1}); tri(); src=b; });
