@@ -137,16 +137,22 @@ vec3 haze(vec3 d){ float a=max(d.z,0.)/max(length(d.xz),1e-3); return uGlow*(.01
 vec3 heat(float g){ float s=log2(g)*1.35; vec3 c=mix(vec3(.93),s>0.?vec3(.03,.22,1.):vec3(1.,.05,.01),clamp(abs(s)*1.3,0.,1.));
   float b=abs(fract(s*5.)-.5); return c*(.55+.45*smoothstep(.02,.10,b)); }
 
+/* Magnetic flares: x = starting angle in turns, y = radius, z = 1/width, w = age, uFz = strength. Each is sheared into an arc by the orbit. */
+uniform vec4 uFl[5]; uniform float uFz[5];
+float flares(float th,float rd,float om){ float s=0.;
+  for(int i=0;i<5;i++){ vec4 F=uFl[i]; float u=(rd-F.y)*F.z; if(abs(u)>1.9) continue;
+    float a=(th-om*F.w)/(2.*PI)-F.x; a=(a-floor(a+.5))*2.*PI/(.10+F.w*.004); float q=u*u*1.3+a*a; if(q<5.) s+=exp(-q)*uFz[i]; }
+  return s; }
 void medium(vec3 x, vec3 p, float pt, float hd, out vec3 em, out float sig){
   em=vec3(0); sig=0.;
   float R2=dot(x.xz,x.xz), rd=sqrt(max(R2-uA*uA,.01));
   float edge=smoothstep(uRin*.93,uRin*1.22,rd)*(1.-smoothstep(uRout*.5,uRout,rd))*uDisk;
   float v=x.y/hd;
-  if(edge>.001 && abs(v)<1.8){
+  if(edge>.004 && abs(v)<1.65){
     /* two copies of the pattern, each sheared by the orbit and faded out before it winds up too far */
     float om=1./(pow(rd,1.5)+uA), ph=atan(x.z,x.x)/(2.*PI), T=64.;
-    float a0=fract(uTime/T), a1=fract(uTime/T+.5), w=smoothstep(.30,.70,abs(2.*a0-1.));
-    float s=om*T/(2.*PI), yy=x.y/hd*.10, lr=rd*.105; vec4 n=vec4(0), d=vec4(0);
+    float a0=fract(uTime/T), a1=fract(uTime/T+.5), w=smoothstep(.38,.62,abs(2.*a0-1.));
+    float s=om*T/(2.*PI), yy=x.y/hd*.10+uTime*.0075, lr=rd*.105; vec4 n=vec4(0), d=vec4(0);
     if(w<.999){ float k=floor(uTime/T); vec3 q=vec3((ph-s*(a0-.5))*2., lr+h11(k)*7., yy+h11(k+3.));
       n=textureLod(tNoise,q,0.)*(1.-w); d=textureLod(tNoise,q*vec3(2,4.3,2)+.37,0.)*(1.-w); }
     if(w>.001){ float k=floor(uTime/T+.5); vec3 q=vec3((ph-s*(a1-.5))*2., lr+h11(k+9.)*7., yy+h11(k+5.));
@@ -154,16 +160,29 @@ void medium(vec3 x, vec3 p, float pt, float hd, out vec3 em, out float sig){
     float m=n.x*.50+d.x*.34+d.z*.16, fil=n.y*.30+d.y*.36+d.w*.34;
     float den=pow(smoothstep(.35,.64,m),1.6)*2.3+.02;
     den*=.07+3.9*pow(smoothstep(.22,.92,fil)*1.05,2.5);
+    /* living disk: spiral shocks, dark lanes and flares */
+    float th=ph*2.*PI, lg=log(rd), sp=.5+.5*cos(2.*th+7.5*lg-uTime*.045+(n.x-.5)*2.5); sp*=sp; sp*=sp;
+    float lane=.5+.5*sin(rd*2.1+2.*sin(rd*.57+uTime*.006)+(n.x-.5)*3.); lane*=lane; float fl=flares(th,rd,om);
+    den*=(.55+1.35*sp)*(1.-.7*lane*lane*lane); den+=fl*(.30+1.3*fil);
     den*=exp(-v*v*1.4)*edge;
+    if(den>.006){
     float pr=pow(uRin/rd,.75)*pow(max(1.-sqrt(uRin*.90/max(rd,uRin*.901)),0.),.25)/.488;
     float g=shift(x,om*vec3(-x.z,0,x.x),p,pt);
     if(uMode==1) em=heat(g)*.55;
     else { float gb=mix(1.,g,uBeam);
-      em=pow(planck(uTemp*pr*gb*.92),vec3(1.8))*pow(pr,2.3)*pow(gb,2.7)*(.03+1.25*pow(den,1.25))*1.55;
+      em=pow(planck(uTemp*pr*gb*(.92+.10*sp+.95*min(fl,1.3))),vec3(1.8))*pow(pr,2.3)*pow(gb,2.7)*(.03+1.25*pow(den,1.25)+3.4*fl)*1.55;
       /* radio glow hugs the hole, unlike the visible disk */
       em=mix(em,vec3(.9)*pow(gb,2.)*pow(uRin/rd,2.6)*(.7+.3*den),uRadio); }
-    sig=den*5.2/hd*.42; em*=sig;
+    sig=den*5.2/hd*.42; em*=sig; }
   }
+#ifndef BIN
+  /* gas past the last stable orbit, dropping in along tightening streamers */
+  if(uDisk>0. && rd<uRin*1.06 && rd>max(uRh*1.06,uRin*.4) && abs(v)<1.25){
+    float k=smoothstep(uRh*1.03,uRh*1.3,rd)*(1.-smoothstep(uRin*.98,uRin*1.12,rd)), om=1./(pow(rd,1.5)+uA), th=atan(x.z,x.x)/(2.*PI);
+    float q=textureLod(tNoise,vec3((th-uTime*.030+1.1*log(rd))*2.,rd*.10+uTime*.004,.6),0.).g;
+    float inw=.42*(1.-rd/(uRin*1.15)), s=k*(.10+5.5*pow(q,4.))*exp(-v*v*2.)*.9/hd*.42;
+    if(s>.01){ float g=shift(x,om*.93*vec3(-x.z,0,x.x)-inw*vec3(x.x,0,x.z)/rd,p,pt), gb=mix(1.,g,uBeam); em+=s*(uMode==1?heat(g)*.55:mix(pow(planck(uTemp*1.15*gb),vec3(1.7))*pow(gb,2.7)*1.5,vec3(.5)*gb*gb,uRadio)); sig+=s; } }
+#endif
   if(uStream>.001 && R2<576.){
     vec4 s=textureLod(tStream,x.xz/48.+.5,0.);
     if(s.r>.002){

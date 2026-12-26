@@ -25,7 +25,7 @@ function prog(vs, fs, tf){
         for (let i=0;i<n;i++){ const q = gl.getActiveUniform(p,i); this.u[q.name] = [gl.getUniformLocation(p,q.name),q.type]; } }
       gl.useProgram(p); return this; },
     set(o){ for (const k in o){ const q = this.u[k]; if (!q) continue; const v = o[k], [l,t] = q;
-        if (t===gl.FLOAT) gl.uniform1f(l,v); else if (t===gl.FLOAT_VEC2) gl.uniform2fv(l,v); else if (t===gl.FLOAT_VEC3) gl.uniform3fv(l,v);
+        if (t===gl.FLOAT) v.length?gl.uniform1fv(l,v):gl.uniform1f(l,v); else if (t===gl.FLOAT_VEC2) gl.uniform2fv(l,v); else if (t===gl.FLOAT_VEC3) gl.uniform3fv(l,v);
         else if (t===gl.FLOAT_VEC4) gl.uniform4fv(l,v); else if (t===gl.FLOAT_MAT3) gl.uniformMatrix3fv(l,false,v); else gl.uniform1i(l,v); } return this; } };
 }
 function tex(w,h,filter=gl.LINEAR){
@@ -281,13 +281,18 @@ function camera(){
 }
 const halton=(i,b)=>{ let f=1,r=0; while(i>0){ f/=b; r+=f*(i%b); i=Math.floor(i/b); } return r; };
 const planckRGB=T=>{ const c=[.610,.550,.465].map(l=>(Math.exp(14.388/(l*6.5))-1)/(Math.exp(14.388/(l*T))-1)), m=Math.max(...c); return c.map(q=>Math.pow(q/m,1.15)); };
+/* five flares at a time, each reborn somewhere new; a pure function of time, so stills and film agree */
+const flArr=new Float32Array(20), flZ=new Float32Array(5);
+function flareSet(rin,rout){ const h=n=>{ const q=Math.sin(n*127.1+3.7)*43758.5453; return q-Math.floor(q); };
+  for (let i=0;i<5;i++){ const L=62+i*9, u=S.time/L+i*.37, k=Math.floor(u), age=(u-k)*L, r=rin*1.25+(Math.min(rout*.62,rin+9)-rin*1.25)*Math.pow(h(k*5+i),1.4), e=clamp(age/7,0,1), z=e*e*(3-2*e)*Math.exp(-age/24)*(1-clamp((age-L+10)/10,0,1));
+    flArr.set([h(k*7+i+.5),r,1/(.11*r),age],i*4); flZ[i]=z*(.8+.6*h(k+i*3)); } return flArr; }
 /* uniforms for one traced frame of any size */
 function trace(cam,w,h,j,n){
   const rh=horizon(A), P0=merge?bin():world?seaP():P.trace;
   bind(0,tNoise,gl.TEXTURE_3D); bind(1,tSky,gl.TEXTURE_CUBE_MAP); bind(2,tStream.t);
   const rin=merge?merge.cav:Math.max(isco(A),S.cav), rout=merge?Math.max(S.rout,23.5):Math.max(S.rout,rin+1,Math.min(23.5,S.cav*1.8)), g=S.scope>.02&&S.mode===0?3:S.mode;
   P0.use().set({uRes:[w,h],uTan:cam.tan,uJit:[halton(j,2)-.5,halton(j,3)-.5],uCam:cam.x,uE0:cam.e[0],uE1:cam.e[1],uE2:cam.e[2],uE3:cam.e[3],
-    uA:A,uRh:merge?1:rh,uRin:rin,uRout:rout,uDisk:S.rout>1?1:0,uTemp:S.temp/1000*(merge?.84:1),uTime:S.time,uK:coarse?.105:.085,uFar:Math.max(42,cam.r*1.15),uPix:2*cam.ty/h,uFrame:n,
+    uA:A,uRh:merge?1:rh,uRin:rin,uRout:rout,uDisk:S.rout>1?1:0,'uFl[0]':flareSet(rin,rout),'uFz[0]':flZ,uTemp:S.temp/1000*(merge?.84:1),uTime:S.time,uK:coarse?.105:.085,uFar:Math.max(42,cam.r*1.15),uPix:2*cam.ty/h,uFrame:n,
     uInside:!merge&&cam.r<rh*1.02?1:0,uBeam:S.beam,uStream:starAge<0?0:clamp((95-starAge)/25,0,1),uSteps:merge?(coarse?200:270):coarse?170:230,uMode:g,tNoise:0,tSky:1,tStream:2,
     uJet:merge?0:S.jet*(A*A/.81)*clamp(1-3*S.scope,0,1)*(1+(starAge>14?1.6*ease(clamp((starAge-14)/8,0,1))*clamp((80-starAge)/40,0,1):0)),uErgo:S.ergo,uRadio:S.scope,uBall:starAge<0?0:1-ease(clamp((starAge-1.5)/7,0,1))});
   if (world){ const T=planckRGB(S.temp*.95/1000); P0.set({uView:cam.view,uSwell:swellAt(world.t),uSeaT:world.t,uEye:world.eye,uGlow:T}); }
