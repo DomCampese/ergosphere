@@ -33,7 +33,7 @@ footer{position:fixed;left:calc(var(--l) + 12px);right:calc(var(--r) + 12px);bot
 .bar{pointer-events:auto;display:grid;grid-template-columns:1fr auto;gap:8px;padding:8px;background:var(--panel);border:1px solid var(--line);border-radius:24px;backdrop-filter:blur(20px) saturate(1.3);-webkit-backdrop-filter:blur(20px) saturate(1.3)}
 .go{white-space:nowrap;min-height:48px;border-radius:16px;border:1px solid var(--line);background:var(--panel);font-weight:600;padding:0 16px}
 .go.main{background:var(--hot);border-color:var(--hot);color:#1c0d02}
-.acts{grid-column:1/-1;grid-row:1;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:2px}
+.acts{grid-column:1/-1;grid-row:1;display:grid;grid-template-columns:repeat(auto-fit,minmax(62px,1fr));gap:2px}
 .act{border:0;background:none;border-radius:16px;min-height:60px;padding:6px 2px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;font-size:13.5px;font-weight:500;line-height:1.2;white-space:nowrap}
 .act:disabled{opacity:.4;cursor:default}
 .ics{display:flex}
@@ -91,6 +91,8 @@ body.falling .hide,body.idle .fade{opacity:0;pointer-events:none}body.falling .h
  .bar{display:flex;align-self:flex-start;align-items:center;gap:6px}.go.main{order:-1;padding:0 26px}.acts{display:flex}.act{flex-direction:row;gap:9px;min-height:48px;padding:0 15px;font-size:15px}.ics{border-left:1px solid var(--line);padding-left:6px}}
 @media(max-height:460px){header p{display:none}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;animation:none!important}}
+.worm:not(.film) #stop span:nth-child(2){display:none!important}#stop span:nth-child(3),.world:not(.worm) #stop span:nth-child(3){display:none!important}.worm:not(.film) #stop span:nth-child(3){display:inline!important}
+@media(max-width:899px){.act{font-size:12.5px;letter-spacing:-.01em}}@media(min-width:900px) and (max-width:1180px){.act{padding:0 9px;gap:6px;font-size:14px}.go.main{padding:0 16px}.ic{width:38px}}
 </style>
 </head>
 <body>
@@ -116,14 +118,15 @@ body.falling .hide,body.idle .fade{opacity:0;pointer-events:none}body.falling .h
  <p>The blue mesh in Controls marks the ergosphere. Inside it, the hole's spin drags space round faster than light could fight it. The jets draw on that spin, so they fade if you slow the hole down. Their shape is modelled on real ones, not simulated.</p>
  <p>Collide two, and a pair of holes spirals together on the schedule Einstein's equations give for energy lost to gravitational waves. The light bends around both at once, by adding their fields together. That is an approximation until they merge. The ripples are hugely exaggerated, the streams of gas are drawn from a model, the orbit is slowed 150 times or more, and the sound is the true pitch for holes of 36 and 29 Suns.</p>
  <p>Stand on a world, and every ray that hits the water is reflected and then traced through curved space, so the mirror image is bent too. The ocean, clouds and 100-metre swells are invented.</p>
+ <p>The wormhole uses the 1973 Ellis solution, and the light you see is traced through its throat. Wormholes are allowed on paper, but nobody has ever observed one, and holding one open would take exotic matter. The galaxy, sun and ringed planet on the far side are invented.</p>
  <p>Feed it a star, and up to 50,000 bits of gas each fall along their own path. Tides pull them into a stream. The pull is real, but the drag that settles the gas is a simplification, and the star has no gravity of its own.</p>
  <p>The view during the fall is ray traced, including the look back. The streaks, boosted colour and final flash are artistic.</p>
  <p>Distances are in M, a unit equal to half the horizon radius of a hole that isn't spinning. For a hole of 10 million Suns, 1 M is about 15 million km.</p>
- <p>It is plain WebGL2 and JavaScript, with no libraries, images, video or audio files. The music is synthesised as you listen. Keys: T film, F fall, S star, M collide, W world, P picture.</p>
+ <p>It is plain WebGL2 and JavaScript, with no libraries, images, video or audio files. The music is synthesised as you listen. Keys: T film, F fall, S star, M collide, W world, H wormhole, P picture.</p>
 </section>
 <div id="cut" aria-hidden="true"></div>
 <div id="title" aria-hidden="true"><p class="big">Ergosphere</p><p>Three minutes at the edge of a black hole</p></div>
-<button class="go" id="stop"><span>Take the controls</span><span>Leave this world</span></button><p id="dev" role="status"></p>
+<button class="go" id="stop"><span>Take the controls</span><span>Leave this world</span><span>Return to the black hole</span></button><p id="dev" role="status"></p>
 <footer class="ui">
  <div id="strain" aria-hidden="true"><canvas id="wave" width="640" height="150"></canvas><dl><div><dt>Separation</dt><dd id="hS"></dd></div><div><dt>Wave pitch</dt><dd id="hF"></dd></div></dl></div>
  <dl id="hud" class="fade"><div><dt>Distance</dt><dd id="hR">–</dd></div><div><dt id="hTl">Your clock</dt><dd id="hT">–</dd></div><div><dt>Ray steps</dt><dd id="hN">–</dd></div></dl>
@@ -131,6 +134,7 @@ body.falling .hide,body.idle .fade{opacity:0;pointer-events:none}body.falling .h
   <button class="go main" id="tour">Play the film</button>
   <div class="acts">
    <button class="act" id="world" aria-label="Ocean: stand on a world"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M3 16c2 0 2-1.5 4.5-1.5S10 16 12 16s2.5-1.5 4.5-1.5S19 16 21 16M5 20c2 0 2-1.3 3.5-1.3S10.5 20 12 20s2-1.3 3.5-1.3S17 20 19 20"/></svg><span>Ocean</span></button>
+   <button class="act" id="worm" aria-label="Fly through a wormhole"><svg viewBox="0 0 24 24"><path d="M4 4c5 4 5 12 0 16M20 4c-5 4-5 12 0 16"/><ellipse cx="12" cy="12" rx="2" ry="4.500"/></svg><span>Wormhole</span></button>
    <button class="act" id="feed" aria-label="Feed a star"><svg viewBox="0 0 24 24"><circle cx="17.5" cy="6.5" r="2.5"/><path d="M15 8c-6 1-10 4-9 8 .8 3 6 3.5 8 1M4 20c-1-2-1-4 0-6"/></svg><span>Feed a star</span></button>
    <button class="act" id="merge" aria-label="Collide two black holes"><svg viewBox="0 0 24 24"><circle cx="8" cy="12" r="3.5"/><circle cx="16.5" cy="12" r="2.5"/><path d="M4 6c4-3.5 12-3.5 16 0M4 18c4 3.5 12 3.5 16 0"/></svg><span>Collide two</span></button>
    <button class="act" id="fall"><svg viewBox="0 0 24 24"><path d="M12 3v10M8 9.5l4 4 4-4"/><ellipse cx="12" cy="18" rx="8.5" ry="2.800"/></svg><span>Fall in</span></button>
@@ -145,6 +149,7 @@ body.falling .hide,body.idle .fade{opacity:0;pointer-events:none}body.falling .h
 <section id="end" hidden><h2>No way back</h2><p id="endT"></p><p class="big credit">Ergosphere</p><div class="btns"><button class="go main" id="back">Start over</button><button class="go" id="again">Play it again</button></div></section>
 <div id="load"><h2>Ergosphere</h2><i><b id="lb"></b></i><span id="lt">Bending spacetime</span></div>
 <script src="shaders.js"></script>
+<script src="wormhole.js"></script>
 <script src="main.js"></script>
 </body>
 </html>
