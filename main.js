@@ -59,8 +59,8 @@ gl.bindTexture(gl.TEXTURE_CUBE_MAP,tSky); gl.texStorage2D(gl.TEXTURE_CUBE_MAP,1,
 gl.texParameteri(gl.TEXTURE_CUBE_MAP,gl.TEXTURE_MIN_FILTER,gl.LINEAR); gl.texParameteri(gl.TEXTURE_CUBE_MAP,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
 function bakeNoise(){ gl.bindFramebuffer(gl.FRAMEBUFFER,bakeF); gl.viewport(0,0,NX,NY); P.noise.use();
   for (let z=0;z<NZ;z++){ gl.framebufferTextureLayer(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,tNoise,0,z); P.noise.set({uZ:(z+.5)/NZ}); tri(); } }
-function bakeSky(i){ gl.bindFramebuffer(gl.FRAMEBUFFER,bakeF); gl.viewport(0,0,SKY,SKY);
-  gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_CUBE_MAP_POSITIVE_X+i,tSky,0); P.sky.use().set({uFace:i}); tri(); }
+function bakeSky(i,k){ gl.bindFramebuffer(gl.FRAMEBUFFER,bakeF); gl.viewport(0,0,SKY,SKY); const h=SKY/2; gl.enable(gl.SCISSOR_TEST); gl.scissor((k&1)*h,(k>>1)*h,h,h); // quarter faces keep each job short
+  gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_CUBE_MAP_POSITIVE_X+i,tSky,0); P.sky.use().set({uFace:i,uSky:SKY}); tri(); gl.disable(gl.SCISSOR_TEST); }
 
 /* ---------- Kerr geometry on the CPU (mirrors the shader) ---------- */
 let A = .9;
@@ -331,16 +331,24 @@ function trace(cam,w,h,j,n){
   if (merge){ const m=merge, c=Math.cos(m.ph)*m.d, z=Math.sin(m.ph)*m.d;
     P0.set({uB0:[c*M2,0,z*M2,M1],uB1:[-c*M1,0,-z*M1,M2],uMini:S.rout>1?Math.max(.01,Math.min(3.1,.60*m.d))*clamp((m.d-1.2)/.8,0,1):0,uOm:m.om,uGW:.16+.24*(m.tm<0?ease(clamp((3.6-m.d)/1.7,0,1)):clamp((75-m.t+m.tm)/25,0,1)),'uW[0]':waves()}); }
 }
+P.flare=prog(FULL_VS,FLARE_FS); P.adapt=prog(FULL_VS,ADAPT_FS);
+let flare=null, seen=null, seenAt=-1;
 function blur(src,scope){
   P.down.use(); bloom.forEach((b,i)=>{ to(b); bind(0,src.t); P.down.set({t:0,uFirst:i||scope?0:1}); tri(); src=b; });
+  { if (!seen) seen=[tex(1,1,gl.NEAREST),tex(1,1,gl.NEAREST)]; const dt=clamp(clock-seenAt,1/60,9), K=seenAt<0||S.fade<.08?1:1-Math.exp(-dt*(fall?3:1.6)); seenAt=clock; // meter the scene
+    seen.reverse(); to(seen[0]); bind(0,bloom[bloom.length-1].t); bind(1,seen[1].t); P.adapt.use().set({t:0,tP:1,uK:K}); tri(); }
   if (scope) return;
+  if (S.mode===0){ const b=bloom[Math.min(2,bloom.length-1)]; if (!flare||flare.w!==b.w||flare.h!==b.h){ drop(flare); flare=tex(b.w,b.h); }
+    to(flare); bind(0,b.t); P.flare.use().set({t:0,uAsp:b.w/b.h}); tri(); }
   gl.enable(gl.BLEND); gl.blendFunc(gl.ONE,gl.ONE); P.up.use();
   for (let i=bloom.length-1;i>0;i--){ to(bloom[i-1]); bind(0,bloom[i].t); P.up.set({t:0,uGain:.85}); tri(); }
   gl.disable(gl.BLEND);
 }
 function present(cu,cam){ const sc=S.scope>.001;
   to(null); bind(0,cu.t); bind(1,bloom[sc?Math.min(2,bloom.length-1):0].t); bind(2,bloom[bloom.length-1].t);
-  P.fin.use().set({tC:0,tB:1,tE:2,uAuto:fall?ease(clamp(fall.t/5,0,1)):0,uBloom:sc||S.mode?.02:.055,uFade:S.fade,uTime:clock%10,
+  const lens=!sc&&S.mode===0&&flare; bind(3,lens?flare.t:cu.t); bind(4,seen[0].t);
+  P.fin.use().set({tF:3,tX:4,uFlare:lens?.30:0,uGrain:Math.max(1,cv.height/1100),
+    tC:0,tB:1,tE:2,uAuto:fall?ease(clamp(fall.t/5,0,1)):0,uBloom:sc||S.mode?.02:.047,uFade:S.fade,uTime:clock%10,
     uFall:fall?ease(clamp((9-fall.r)/6,0,1)):0,uTide:fall?clamp(1.1/fall.r-.22,0,1.6)*(1+.7*fall.last):0,uFlash:0,
     uScope:S.scope,uSig:1.3/(cam.r*2*cam.ty),uAsp:cv.width/cv.height}); tri(); }
 function render(){
@@ -506,7 +514,7 @@ const sync=()=>{ A=+$('spin').value; S.temp=+$('temp').value; S.rout=+$('disk').
 for (const i of ['spin','temp','disk','beam','jets']) $(i).addEventListener('input',sync); sync();
 
 /* ---------- boot ---------- */
-const jobs=[()=>resize(),bakeNoise,...[0,1,2,3,4,5].map(i=>()=>bakeSky(i))]; let ji=0;
+const jobs=[()=>resize(),bakeNoise,...Array.from({length:24},(_,i)=>()=>bakeSky(i>>2,i&3))]; let ji=0;
 (function boot(){
   try {
     if (!Object.values(P).every(p=>p.done())) return setTimeout(boot,40);
