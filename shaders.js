@@ -128,7 +128,7 @@ void main(){
 
 /* The main event: one curved light ray per pixel */
 const TRACE_FS = HEAD + GEO + HASH + `
-out vec4 o;
+layout(location=0) out vec4 o; layout(location=1) out vec4 oSrc; // oSrc: where in the world this light came from
 uniform vec2 uRes,uTan,uJit; uniform vec3 uCam; uniform vec4 uE0,uE1,uE2,uE3;
 uniform float uRh,uRin,uRout,uTemp,uTime,uK,uFar,uPix,uFrame,uInside,uBeam,uDisk,uStream,uJet,uErgo,uMini,uOm,uGW,uRadio,uBall; uniform int uSteps,uMode;
 #ifdef RAY
@@ -370,7 +370,7 @@ void main(){
 #endif
   vec4 P=uE0-n.x*uE1-n.y*uE2-n.z*uE3;
   vec3 x=uCam,p=P.xyz,dx,dp,dx2,dp2; float pt=P.w,r,r1,dt;
-  vec3 col=vec3(0); float T=1.; int i=0; bool out_=false;
+  vec3 col=vec3(0); float T=1.; int i=0; bool out_=false; vec4 src=vec4(0); float jl=0.;
   float eP=1.; vec3 xP=uCam; vec3 dir=vec3(0,1,0);
   float dz=h13(vec3(gl_FragCoord.xy,mod(uFrame,64.)*7.));
   for(;i<uSteps;i++){
@@ -399,7 +399,7 @@ void main(){
 #else
     if(uJet>.001 && uMode!=2){ vec3 s=x1-x; float k=clamp(-dot(x.xz,s.xz)/max(dot(s.xz,s.xz),1e-6),0.,1.); vec3 c=x+s*k;
       if(length(c.xz)<jetW(max(abs(x.y),abs(x1.y))) && max(dot(x,x),dot(x1,x1))>uRh*uRh){ float L=length(s)/3.;
-        for(int j=0;j<3;j++){ float t=(float(j)+dz)/3.; col+=T*uJet*L*jet(x+s*t,mix(p,p1,t),pt); } } }
+        for(int j=0;j<3;j++){ float t=(float(j)+dz)/3.; vec3 je=T*uJet*L*jet(x+s*t,mix(p,p1,t),pt); col+=je; jl+=je.r+je.g+je.b; } } }
 #endif
     float R=min(length(x.xz),length(x1.xz));
     if(R<24. && uMode!=2){
@@ -411,6 +411,7 @@ void main(){
         for(int j=0;j<N;j++){ float t=mix(t0,t1,(float(j)+dz)/float(N)); vec3 em; float sg;
           medium(mix(x,x1,t),mix(p,p1,t),pt,hd,em,sg);
           float a=1.-exp(-sg*d); col+=T*em*a; T*=1.-a; }
+        if(src.w<1. && T<.5 && abs(dy)>1e-4){ vec3 c=x-(x1-x)*x.y/dy; float cr=length(c.xz); if(cr>uRin*.9 && cr<uRout*1.05) src=vec4(c.x,0,c.z,2); }
         if(T<.012) break;
       }
     }
@@ -438,16 +439,46 @@ void main(){
       float f=1.-exp(-wt/2600.); col=mix(col,haze(n0),f*.93); }
     if(spray>0.) col=mix(col,uGlow*(.03+.85*pow(max(dot(n0,normalize(vec3(.12,.16,1))),0.),14.)),spray*exp(-tc/2600.)); }
 #endif
+  if(src.w<1. && out_ && T>.5) src=vec4(dir,1);
+#ifdef SEA
+  src=vec4(0);
+#endif
+  if(jl>(col.r+col.g+col.b)*.5) src=vec4(0);
+  oSrc=src;
   if(any(isnan(col))||any(isinf(col))) col=vec3(0);
   o=vec4(min(col,vec3(60.)),float(i)/256.); }`;
 
 /* Temporal accumulation with neighbourhood clamping */
-const TAA_FS = HEAD + `in vec2 uv; out vec4 o; uniform sampler2D tCur,tHist; uniform float uMix,uSoft;
+/* History is found by asking where, last frame, the same piece of sky or disk was seen. Each pixel knows
+   the world position its light came from, so one or two Newton steps through last frame's map give the
+   motion, lensing included. Shadow, jets and ocean have no source and stay put. */
+const TAA_FS = HEAD + `in vec2 uv; out vec4 o; uniform sampler2D tCur,tHist,tSrc,tOld; uniform float uMix,uSoft,uRe,uA,uDt; uniform vec2 uJd;
 vec3 t(vec3 c){ return c/(1.+max(c.r,max(c.g,c.b))); } vec3 it(vec3 c){ return c/max(1.-max(c.r,max(c.g,c.b)),1e-3); }
-void main(){ ivec2 q=ivec2(gl_FragCoord.xy), m=textureSize(tCur,0)-1; vec4 c=texelFetch(tCur,q,0); vec3 cc=t(c.rgb),lo=cc,hi=cc;
-  for(int y=-1;y<=1;y++)for(int x=-1;x<=1;x++){ vec3 s=t(texelFetch(tCur,clamp(q+ivec2(x,y),ivec2(0),m),0).rgb); lo=min(lo,s); hi=max(hi,s); }
-  vec3 e=(hi-lo)*uSoft+.01*uSoft; vec3 h=clamp(t(texelFetch(tHist,q,0).rgb),lo-e,hi+e);
-  o=vec4(it(mix(h,cc,uMix)),c.a); }`;
+vec3 H(vec2 p){ return t(max(textureLod(tHist,p,0.).rgb,0.)); }
+vec3 sharp(vec2 p,vec2 e){ vec2 s=p/e, c=floor(s-.5)+.5, f=s-c, w0=f*(-.5+f*(1.-.5*f)), w1=1.+f*f*(-2.5+1.5*f), w2=f*(.5+f*(2.-1.5*f)), w3=f*f*(-.5+.5*f), w=w1+w2;
+  vec2 a=(c-1.)*e, b=(c+w2/w)*e, g=(c+2.)*e; vec4 r=vec4(H(vec2(b.x,a.y)),1)*(w.x*w0.y)+vec4(H(vec2(a.x,b.y)),1)*(w0.x*w.y)+vec4(H(b),1)*(w.x*w.y)+vec4(H(vec2(g.x,b.y)),1)*(w3.x*w.y)+vec4(H(vec2(b.x,g.y)),1)*(w.x*w3.y);
+  return max(r.rgb/r.a,0.); }
+void main(){ ivec2 q=ivec2(gl_FragCoord.xy), m=textureSize(tCur,0)-1; vec4 c=texelFetch(tCur,q,0); vec3 cc=t(c.rgb),lo=cc,hi=cc,m1=vec3(0),m2=vec3(0);
+  for(int y=-1;y<=1;y++)for(int x=-1;x<=1;x++){ vec3 s=t(texelFetch(tCur,clamp(q+ivec2(x,y),ivec2(0),m),0).rgb); lo=min(lo,s); hi=max(hi,s); m1+=s; m2+=s*s; }
+  vec2 mv=vec2(0); float ok=0.;
+  if(uRe>.5){
+    vec4 g=texelFetch(tSrc,q,0);
+    if(g.w>.5){
+      if(g.w>1.5){ float R=max(length(g.xz),1.), a=-uDt/(pow(R,1.5)+uA), cs=cos(a), sn=sin(a); g.xz=vec2(cs*g.x-sn*g.z,sn*g.x+cs*g.z); }
+      vec2 d=vec2(0); ok=1.;
+      for(int k=0;k<2;k++){ ivec2 n=q+ivec2(round(d)); if(any(lessThan(n,ivec2(1)))||any(greaterThan(n,m-1))){ ok=0.; break; }
+        vec4 a=texelFetch(tOld,n,0),xp=texelFetch(tOld,n+ivec2(1,0),0),xm=texelFetch(tOld,n-ivec2(1,0),0),yp=texelFetch(tOld,n+ivec2(0,1),0),ym=texelFetch(tOld,n-ivec2(0,1),0);
+        if(abs(a.w-g.w)+abs(xp.w-g.w)+abs(xm.w-g.w)+abs(yp.w-g.w)+abs(ym.w-g.w)>.1){ ok=0.; break; }
+        vec3 X=(xp.xyz-xm.xyz)*.5, Y=(yp.xyz-ym.xyz)*.5, r=g.xyz-a.xyz; float A=dot(X,X),B=dot(X,Y),C=dot(Y,Y),D=A*C-B*B; if(D<1e-5*A*C||(g.w>1.5&&max(A,C)>.36)){ ok=0.; break; }
+        vec2 u=vec2(dot(r,X),dot(r,Y)), s=vec2(C*u.x-B*u.y,A*u.y-B*u.x)/D; if(dot(s,s)>1600.){ ok=0.; break; }
+        d=vec2(n-q)+s; if(k==1) ok=1.-smoothstep(1.,4.,length(s)); }
+      if(ok>0.) mv=d+uJd; } }
+  vec2 e2=1./vec2(m+1), p=uv+mv*e2; if(any(lessThan(p,vec2(0)))||any(greaterThan(p,vec2(1)))){ o=c; return; }
+  vec3 e=(hi-lo)*uSoft+.01*uSoft, sd=sqrt(max(m2/9.-m1*m1/81.,0.)), h=sharp(p,e2);
+  bool disk=texelFetch(tSrc,q,0).w>1.5; float sg=disk?1.05:1.6;
+  vec3 l1=max(lo-e,m1/9.-sd*sg), h1=min(hi+e,m1/9.+sd*sg);
+  vec3 hs=clamp(h,lo-e,hi+e), hr=clamp(h,min(l1,cc),max(h1,cc));
+  o=vec4(it(mix(mix(hs,cc,uMix),mix(hr,cc,min(uMix,disk?.19:.10)),ok)),c.a); }`;
 
 const DOWN_FS = HEAD + `in vec2 uv; out vec4 o; uniform sampler2D t; uniform float uFirst;
 void main(){ vec2 e=1./vec2(textureSize(t,0)); vec4 s=vec4(0); float w=0.;
