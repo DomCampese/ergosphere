@@ -26,7 +26,7 @@ function prog(vs, fs, tf){
       gl.useProgram(p); return this; },
     set(o){ for (const k in o){ const q = this.u[k]; if (!q) continue; const v = o[k], [l,t] = q;
         if (t===gl.FLOAT) gl.uniform1f(l,v); else if (t===gl.FLOAT_VEC2) gl.uniform2fv(l,v); else if (t===gl.FLOAT_VEC3) gl.uniform3fv(l,v);
-        else if (t===gl.FLOAT_VEC4) gl.uniform4fv(l,v); else gl.uniform1i(l,v); } return this; } };
+        else if (t===gl.FLOAT_VEC4) gl.uniform4fv(l,v); else if (t===gl.FLOAT_MAT3) gl.uniformMatrix3fv(l,false,v); else gl.uniform1i(l,v); } return this; } };
 }
 function tex(w,h,filter=gl.LINEAR){
   const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D,t);
@@ -46,8 +46,9 @@ const tri = () => { gl.bindVertexArray(empty); gl.drawArrays(gl.TRIANGLES,0,3); 
 const P = { trace:prog(FULL_VS,TRACE_FS), noise:prog(FULL_VS,NOISE_FS), sky:prog(FULL_VS,SKY_FS), taa:prog(FULL_VS,TAA_FS), down:prog(FULL_VS,DOWN_FS),
   up:prog(FULL_VS,UP_FS), fin:prog(FULL_VS,FINAL_FS), sim:prog(SIM_VS,NULL_FS,'vS'), splat:prog(SPLAT_VS,SPLAT_FS) };
 
-/* The two-hole tracer is a second build of the same shader, compiled once the page is already running */
-let binProg=null; const bin=()=>binProg||(binProg=prog(FULL_VS,TRACE_FS.replace(HEAD,HEAD+'#define BIN\n')));
+/* The two-hole and ocean tracers are extra builds of the same shader, compiled once the page is already running */
+const variant=k=>{ let p=null; return ()=>p||(p=prog(FULL_VS,TRACE_FS.replace(HEAD,HEAD+'#define '+k+'\n'))); }, bin=variant('BIN'), seaP=variant('SEA');
+const built=f=>{ try { return f().done(); } catch(e){ return false; } };
 
 /* ---------- baked textures ---------- */
 const NX=256, NY=256, NZ=32, SKY=coarse?512:1024;
@@ -112,7 +113,7 @@ function simulate(dt){
 /* ---------- state ---------- */
 const HOME={dist:25,el:.155};
 const S={az:.6,el:.62,dist:58,vAz:0,vEl:0,tDist:HOME.dist,time:300,mode:0,temp:4600,rout:17,beam:1,intro:0,touched:-99,yaw:0,pitch:0,fade:1,jets:1,jet:1,ergo:0,ergoOn:false,scope:0,scopeOn:false,cav:0};
-let fall=null, merge=null, tour=null, busy=false, frameN=0, clock=0, W=0, Hh=0, scale=1, px=0, rt=[], bloom=[], lastSteps=0, fps=60, slow=0, quick=0, still=0, prevKey='';
+let fall=null, merge=null, tour=null, world=null, busy=false, frameN=0, clock=0, W=0, Hh=0, scale=1, px=0, rt=[], bloom=[], lastSteps=0, fps=60, slow=0, quick=0, still=0, prevKey='';
 
 function resize(){
   if (busy) return;
@@ -136,7 +137,7 @@ addEventListener('resize',resize);
 const M1=36/65, M2=29/65, FINAL=.67, QNM=.527, DAMP=12.3, WN=50;
 function setSpin(v){ $('spin').value=v; sync(); }
 function startMerge(){
-  if (merge||fall||!binReady()) return; closeSheets(); starAge=-1; S.rise=0; S.intro=99; S.fade=0; S.vAz=S.vEl=0; setMode(0); setScope(false); setErgo(false);
+  if (merge||fall||!binReady()) return; endWorld(); closeSheets(); starAge=-1; S.rise=0; S.intro=99; S.fade=0; S.vAz=S.vEl=0; setMode(0); setScope(false); setErgo(false);
   S.dist=S.tDist=36; S.el=.42; setSpin(0);
   merge={d:8.6,ph:0,om:0,t:0,tm:-1,amp:0,hist:[],acc:0,cav:13,wave:[],stage:0}; for (let i=0;i<WN*2+4;i++) merge.hist.push([0,0]);
   document.body.classList.add('merging'); say('Two black holes, 36 and 29 times the mass of the Sun, locked in orbit.',6000);
@@ -160,12 +161,26 @@ function stepMerge(dt){
   if (m.tm>0&&m.t-m.tm>95) endMerge();
 }
 function endMerge(){ if (!merge) return; S.cav=merge.cav; merge=null; setSpin(FINAL); S.jet=0; document.body.classList.remove('merging'); still=0; }
-const binReady=()=>{ try { return bin().done(); } catch(e){ return false; } };
+const binReady=()=>built(bin);
 const waveArr=new Float32Array(WN*2);
 function waves(){ const h=merge.hist, n=h.length-1; for (let i=0;i<WN;i++){ const q=h[Math.max(0,n-2*i)]; waveArr[2*i]=q[0]; waveArr[2*i+1]=q[1]; } return waveArr; }
 function drawWave(){ const c=$('wave'), g=c.getContext('2d'), w=c.width, h=c.height, d=merge.wave; g.clearRect(0,0,w,h);
   g.strokeStyle='rgba(255,226,196,.2)'; g.lineWidth=1; g.beginPath(); g.moveTo(0,h/2); g.lineTo(w,h/2); g.stroke();
   g.strokeStyle='#ffb566'; g.lineWidth=2.5; g.lineJoin='round'; g.beginPath(); const N=Math.max(700,d.length); d.forEach((v,i)=>g.lineTo(i/N*w,h/2-v*h*.82)); g.stroke(); }
+
+/* ---------- standing on an ocean world ---------- */
+const TILT=.25;
+function startWorld(){
+  if (world||fall||busy||!built(seaP)) return; if (merge) endMerge(); closeSheets(); starAge=-1; setMode(0); setScope(false); S.scope=0; setErgo(false); S.ergo=0; S.cav=0; S.rise=0; S.intro=99; S.vAz=S.vEl=0;
+  if (S.rout<12||A<.5){ $('disk').value=17; setSpin(.9); }
+  world={t:0,eye:4,dist:S.dist,el:S.el}; S.dist=S.tDist=29; S.el=.17; S.yaw=S.pitch=0; S.fade=0; S.jet=S.jets; document.body.classList.add('world');
+  if (!tour) say('An ocean, on a world in orbit. Drag to look around.',5200);
+}
+function endWorld(){ if (!world) return; S.dist=S.tDist=HOME.dist; S.el=HOME.el; world=null; S.yaw=S.pitch=0; S.fade=0; S.touched=clock; document.body.classList.remove('world'); still=0; }
+/* one tall swell every 46 seconds; you float, so it lifts you */
+function swellAt(t){ const c=(t+8)%46, z=2300-c*92; return [z, 105*ease(clamp(c/12,0,1))*ease(clamp((46-c)/5,0,1)), 210, 0]; }
+function stepWorld(dt){ const w=world; w.t+=dt; S.az+=dt*.006; const [z,h,W]=swellAt(w.t), d=(0-z)/W, y=h*Math.exp(-d*d*(d<0?2.2:.8));
+  const x=1.5*Math.sin(w.t*.75)+Math.sin(w.t*.95+1.3), to=y+x*.6+5; w.eye=Math.max(mix(w.eye,to,1-Math.exp(-dt*5)),y+x+2.6); }
 
 /* ---------- the film ---------- */
 const SHOTS=[
@@ -176,15 +191,17 @@ const SHOTS=[
  {d:9, b:{az:3.9,el:.30,dist:46}, on(){ setErgo(false); }, say:'That spin is a power source. It can drive jets at close to the speed of light.'},
  {d:21,b:{az:4.5,el:.62,dist:25}, on(){ feed(); S.rise=0; }, say:'Now a star wanders too close.'},
  {d:0, on(){ startMerge(); if (!merge) next(); }, wait:()=>!merge},
+ {d:0, on(){ startWorld(); if (!world) return next(); world.t=6; say('Now imagine an ocean on a world in orbit around it.',6500); },
+  wait(t){ if (t>13&&tour.k!==1){ tour.k=1; say('Those are not mountains.',4500); } S.pitch=.05*Math.sin(t*.25); if (t<34) return false; endWorld(); return true; }},
  {d:7, b:{az:5.3,el:.26,dist:24}, say:'There is one thing left to try.'},
  {d:1e9,on(){ endTour(true); startFall(); }}];
-function startTour(){ if (fall||tour||busy) return; if (merge) endMerge(); closeSheets(); starAge=-1; S.intro=99; S.vAz=S.vEl=S.rise=0; S.cav=0; setMode(0); setErgo(false);
+function startTour(){ if (fall||tour||busy) return; if (merge) endMerge(); endWorld(); closeSheets(); starAge=-1; S.intro=99; S.vAz=S.vEl=S.rise=0; S.cav=0; setMode(0); setErgo(false);
   setSpin(.9); $('disk').value=17; $('jets').checked=$('beam').checked=true; $('temp').value=4600; sync(); S.jet=1; S.fade=0;
   tour={i:-1,t:0}; document.body.classList.add('film'); if (!(snd&&snd.on)) toggleSound(); next(); }
 function next(){ if (!tour) return; const T=tour; T.i++; T.t=0; const s=SHOTS[T.i]; if (s.a){ S.az=s.a.az; S.el=s.a.el; S.dist=s.a.dist; }
   if (s.on) s.on(); if (tour!==T||SHOTS[T.i]!==s) return; T.from={az:S.az,el:S.el,dist:S.dist}; if (s.say) say(s.say,Math.min(s.d-1.2,8)*1000); }
 function endTour(quiet){ if (!tour) return; tour=null; document.body.classList.remove('film'); S.tDist=clamp(S.dist,6,60); S.touched=clock; if (!quiet){ setScope(false); setErgo(false); say('You have the controls.',2600); } }
-function stepTour(dt){ const s=SHOTS[tour.i]; tour.t+=dt; if (s.wait){ S.az+=dt*.035; S.dist=S.tDist=mix(S.dist,27,1-Math.exp(-dt*.07)); if (s.wait()) next(); return; }
+function stepTour(dt){ const s=SHOTS[tour.i]; tour.t+=dt; if (s.wait){ if (merge){ S.az+=dt*.035; S.dist=S.tDist=mix(S.dist,27,1-Math.exp(-dt*.07)); } if (s.wait(tour.t)) next(); return; }
   const f=tour.from, k=ease(clamp(tour.t/s.d,0,1)); if (s.b){ S.az=mix(f.az,s.b.az+Math.round((f.az-s.b.az)/TAU)*TAU,k); S.el=mix(f.el,s.b.el,k); S.dist=S.tDist=f.dist*Math.pow(s.b.dist/f.dist,k); }
   if (tour.t>=s.d) next(); }
 
@@ -192,7 +209,7 @@ function stepTour(dt){ const s=SHOTS[tour.i]; tour.t+=dt; if (s.wait){ S.az+=dt*
 const say = (t,ms=5200) => { const e=$('say'); e.textContent=t; e.classList.add('on'); clearTimeout(say.t); say.t=setTimeout(()=>e.classList.remove('on'),ms); };
 function orbitPos(){ const c=Math.cos(S.el); return [S.dist*c*Math.cos(S.az),S.dist*Math.sin(S.el),S.dist*c*Math.sin(S.az)]; }
 function startFall(){
-  closeSheets(); if (fall||busy) return; if (merge) endMerge(); setScope(false); S.scope=0; S.intro=99; const el=Math.abs(S.el); if (el<.13) S.el=(S.el<0?-1:1)*.13;
+  closeSheets(); if (fall||busy) return; if (merge) endMerge(); endWorld(); setScope(false); S.scope=0; S.intro=99; const el=Math.abs(S.el); if (el<.13) S.el=(S.el<0?-1:1)*.13;
   const x=orbitPos(), {f,l}=metric(x), q=Math.sqrt(f)/(1+Math.sqrt(f));
   fall={x,p:l.map(c=>-q*c),t:0,tau:0,stage:0}; S.yaw=S.pitch=0;
   document.body.classList.add('falling'); document.body.classList.remove('idle'); $('hTl').textContent='Elapsed, your clock';
@@ -223,6 +240,10 @@ function camera(){
   else { x=fall.x; F=unit(x.map(c=>-c)); const w=ease(clamp(fall.t/4,0,1)), {f,l}=metric(x), pt=-1, L=dot3(l,fall.p)-pt;
     const up=[...fall.p.map((c,i)=>c-f*L*l[i]),f*L-pt]; const s=f<.98?1/Math.sqrt(1-f):0;
     u=up.map((c,i)=>c*w+(i===3?s*(1-w):0)); if (w>=1) u=up; ty=mix(ty,Math.max(.85,asp<1?.62/asp:.85),ease(clamp(fall.t/14,0,1))); roll*=1-.7*w; }
+  if (world){ // the planet's own level frame; the shader turns the view inside it
+    const R0=unit(cross(F,[0,1,0])), U0=cross(R0,F), c=Math.cos(TILT), s=Math.sin(TILT), R1=R0.map((q,i)=>q*c+U0[i]*s), U1=U0.map((q,i)=>q*c-R0[i]*s), ce=Math.cos(.27), se=Math.sin(.27);
+    const Fh=F.map((q,i)=>q*ce-U1[i]*se), Uh=U1.map((q,i)=>q*ce+F[i]*se), y=S.yaw, p=S.pitch+(asp<1?.20:.17), cy=Math.cos(y),sy=Math.sin(y),cp=Math.cos(p),sp=Math.sin(p); ty=asp>1?.46:mix(.46,.62,tall);
+    return {x,e:frame(x,u,R1,Uh,Fh),tan:[ty*asp,ty],ty,r:metric(x).r,view:[cy,0,-sy, -sy*sp,cp,-cy*sp, sy*cp,sp,cy*cp]}; }
   let R=unit(cross(F,[0,1,0])), U=cross(R,F);
   if (fall){ const c=Math.cos(S.yaw),s=Math.sin(S.yaw), F1=F.map((q,i)=>q*c+R[i]*s); R=R.map((q,i)=>q*c-F[i]*s); const d=Math.cos(S.pitch),e=Math.sin(S.pitch); F=F1.map((q,i)=>q*d+U[i]*e); U=U.map((q,i)=>q*d-F1[i]*e); }
   const c=Math.cos(roll),s=Math.sin(roll), R2=R.map((q,i)=>q*c+U[i]*s), U2=U.map((q,i)=>q*c-R[i]*s);
@@ -230,15 +251,17 @@ function camera(){
   return {x,e:frame(x,u,R2,U2,F),tan:[ty*asp*sx,ty/sx],ty,r:metric(x).r};
 }
 const halton=(i,b)=>{ let f=1,r=0; while(i>0){ f/=b; r+=f*(i%b); i=Math.floor(i/b); } return r; };
+const planckRGB=T=>{ const c=[.610,.550,.465].map(l=>(Math.exp(14.388/(l*6.5))-1)/(Math.exp(14.388/(l*T))-1)), m=Math.max(...c); return c.map(q=>Math.pow(q/m,1.15)); };
 /* uniforms for one traced frame of any size */
 function trace(cam,w,h,j,n){
-  const rh=horizon(A), P0=merge?bin():P.trace;
+  const rh=horizon(A), P0=merge?bin():world?seaP():P.trace;
   bind(0,tNoise,gl.TEXTURE_3D); bind(1,tSky,gl.TEXTURE_CUBE_MAP); bind(2,tStream.t);
   const rin=merge?merge.cav:Math.max(isco(A),S.cav), rout=merge?Math.max(S.rout,23.5):Math.max(S.rout,rin+1,Math.min(23.5,S.cav*1.8)), g=S.scope>.02&&S.mode===0?3:S.mode;
   P0.use().set({uRes:[w,h],uTan:cam.tan,uJit:[halton(j,2)-.5,halton(j,3)-.5],uCam:cam.x,uE0:cam.e[0],uE1:cam.e[1],uE2:cam.e[2],uE3:cam.e[3],
     uA:A,uRh:merge?1:rh,uRin:rin,uRout:rout,uDisk:S.rout>1?1:0,uTemp:S.temp/1000*(merge?.84:1),uTime:S.time,uK:coarse?.105:.085,uFar:Math.max(42,cam.r*1.15),uPix:2*cam.ty/h,uFrame:n,
     uInside:!merge&&cam.r<rh*1.02?1:0,uBeam:S.beam,uStream:starAge<0?0:clamp((95-starAge)/25,0,1),uSteps:merge?(coarse?200:270):coarse?170:230,uMode:g,tNoise:0,tSky:1,tStream:2,
     uJet:merge?0:S.jet*(A*A/.81)*clamp(1-3*S.scope,0,1)*(1+(starAge>14?1.6*ease(clamp((starAge-14)/8,0,1))*clamp((80-starAge)/40,0,1):0)),uErgo:S.ergo,uRadio:S.scope});
+  if (world){ const T=planckRGB(S.temp*.95/1000); P0.set({uView:cam.view,uSwell:swellAt(world.t),uSeaT:world.t,uEye:world.eye,uGlow:T}); }
   if (merge){ const m=merge, c=Math.cos(m.ph)*m.d, z=Math.sin(m.ph)*m.d;
     P0.set({uB0:[c*M2,0,z*M2,M1],uB1:[-c*M1,0,-z*M1,M2],uMini:S.rout>1?Math.max(.01,Math.min(3.1,.46*m.d))*clamp((m.d-1)/1.2,0,1):0,uOm:m.om,uGW:.16,'uW[0]':waves()}); }
 }
@@ -258,7 +281,7 @@ function render(){
   still=key===prevKey?still+1:0; prevKey=key; frameN++;
   const moving=still<2; to(rt[0]); trace(cam,W,Hh,frameN%16+1,frameN); tri();
   const cu=rt[1+frameN%2], hi=rt[1+(frameN+1)%2];
-  bind(0,rt[0].t); bind(1,hi.t); to(cu); P.taa.use().set({tCur:0,tHist:1,uMix:frameN<3?1:merge?.5:moving?.34:.16,uSoft:moving||merge?.0:.35}); tri();
+  bind(0,rt[0].t); bind(1,hi.t); to(cu); P.taa.use().set({tCur:0,tHist:1,uMix:frameN<3?1:merge?.5:world?.3:moving?.34:.16,uSoft:world?.12:moving||merge?.0:.35}); tri();
   blur(cu,S.scope>.001);
   if (frameN%45===20){ const src=bloom[bloom.length-1], n=src.w*src.h, px4=new Float32Array(n*4); to(src); gl.readPixels(0,0,src.w,src.h,gl.RGBA,gl.FLOAT,px4); let t=0; for(let i=3;i<px4.length;i+=4) t+=px4[i]; lastSteps=t/n*256; }
   present(cu,cam);
@@ -299,8 +322,8 @@ function advance(dt){
   if (merge){ stepMerge(dt); }
   if (fall){ if (!fall.over) stepFall(dt); }
   else {
-    if (tour) stepTour(dt); if (fall) return;
-    const idle=tour?0:clock-S.touched; if (S.intro<6) S.intro+=dt;
+    if (tour) stepTour(dt); if (fall) return; if (world) stepWorld(dt);
+    const idle=tour||world?0:clock-S.touched; if (S.intro<6) S.intro+=dt;
     if (S.fade<1) S.fade=Math.min(1,S.fade+dt*.7);
     S.dist+= (S.tDist-S.dist)*(1-Math.exp(-dt*(idle>50||S.intro<6?.95:7)));
     if (!tour&&idle>50&&S.intro<6) S.el+=(HOME.el-S.el)*(1-Math.exp(-dt*.95));
@@ -309,8 +332,8 @@ function advance(dt){
     S.az+=S.vAz*dt; S.el=clamp(S.el+S.vEl*dt,-1.45,1.45); const k=Math.exp(-dt*3.2); S.vAz*=k; S.vEl*=k; if (Math.abs(S.vAz)+Math.abs(S.vEl)<1e-3) S.vAz=S.vEl=0;
   }
   if (starAge>=0){ starAge+=dt; simulate(dt*5.5); if (starAge>95) starAge=-1; }
-  $('feed').disabled=!!merge||(starAge>=0&&starAge<20); $('merge').disabled=!!merge||!binReady();
-  document.body.classList.toggle('idle',!fall&&!tour&&clock-lastUI>14&&$('tune').hidden&&$('info').hidden);
+  $('world').disabled=!!world||!built(seaP); $('feed').disabled=!!merge||(starAge>=0&&starAge<20); $('merge').disabled=!!merge||!binReady();
+  document.body.classList.toggle('idle',!fall&&!tour&&!world&&clock-lastUI>14&&$('tune').hidden&&$('info').hidden);
 }
 let lastUI=0, last=0;
 function tune(raw){ fps=mix(fps,1/raw,.06); if (window.ERGO_PX||clock<2.5) return;
@@ -328,24 +351,24 @@ function sound(on){ if (on&&!ac){ ac=new (window.AudioContext||window.webkitAudi
     const cg=ac.createGain(), c1=ac.createOscillator(), c2=ac.createOscillator(), c3=ac.createGain(); cg.gain.value=0; c2.type='triangle'; c3.gain.value=.35; c1.connect(cg); c2.connect(c3).connect(cg); cg.connect(ac.destination); c1.start(); c2.start(); snd={out,lp,os,cg,c1,c2}; }
   if (ac){ ac.resume(); snd.on=on; snd.out.gain.setTargetAtTime(on?.5:0,ac.currentTime,.5); if (!on) snd.cg.gain.setTargetAtTime(0,ac.currentTime,.1); } }
 function audio(){ if (!snd||!snd.on) return; { const t=ac.currentTime, f=merge?2*merge.om*497:40; // the true pitch for 65 Suns; the orbit on screen is slowed down
-    snd.cg.gain.setTargetAtTime(merge?clamp(merge.amp*.85,0,.42):0,t,.05); snd.c1.frequency.setTargetAtTime(f,t,.03); snd.c2.frequency.setTargetAtTime(f*2,t,.03); snd.out.gain.setTargetAtTime(merge?.16:.5,t,.6); } const r=fall?metric(fall.x).r:S.dist, t=ac.currentTime; snd.lp.frequency.setTargetAtTime(clamp(4200/(r+3),110,1500)+40*Math.sin(clock*.6),t,.2);
+    snd.cg.gain.setTargetAtTime(merge?clamp(merge.amp*.85,0,.42):0,t,.05); snd.c1.frequency.setTargetAtTime(f,t,.03); snd.c2.frequency.setTargetAtTime(f*2,t,.03); snd.out.gain.setTargetAtTime(merge?.16:.5,t,.6); } const r=fall?metric(fall.x).r:S.dist, t=ac.currentTime; snd.lp.frequency.setTargetAtTime(world?520+330*Math.sin(clock*.75):clamp(4200/(r+3),110,1500)+40*Math.sin(clock*.6),t,.2);
   const k=fall?clamp(1.18-.5/(r+.4),.55,1.2):1; snd.os.forEach(([o,f])=>o.frequency.setTargetAtTime(f*k,t,.3)); }
 const buzz=()=>{ try{ navigator.vibrate&&navigator.vibrate(60); }catch(e){} };
 
 /* ---------- input ---------- */
 const pts=new Map(); let pinch=0;
-const poke=()=>{ if (tour) endTour(); S.rise=0; S.touched=clock; lastUI=clock; if (S.intro<6){ S.intro=99; S.tDist=clamp(S.dist,9,60); } };
+const poke=()=>{ if (tour) endTour(); if (world) return; S.rise=0; S.touched=clock; lastUI=clock; if (S.intro<6){ S.intro=99; S.tDist=clamp(S.dist,9,60); } };
 addEventListener('pointermove',()=>{ lastUI=clock; }); addEventListener('pointerdown',()=>{ lastUI=clock; }); addEventListener('keydown',()=>{ lastUI=clock; });
 cv.addEventListener('pointerdown',e=>{ cv.setPointerCapture(e.pointerId); pts.set(e.pointerId,[e.clientX,e.clientY]); pinch=0; closeSheets(); if (!fall) poke(); S.vAz=S.vEl=0; });
 cv.addEventListener('pointermove',e=>{ const p=pts.get(e.pointerId); if (!p) return; const dx=e.clientX-p[0], dy=e.clientY-p[1]; p[0]=e.clientX; p[1]=e.clientY;
   if (pts.size===1){ const k=2.6/Math.min(innerWidth,innerHeight);
-    if (fall){ S.yaw-=dx*k*.8; S.pitch=clamp(S.pitch+dy*k*.8,-1.4,1.4); }
+    if (fall||world){ if (tour) endTour(); S.yaw-=dx*k*.8; S.pitch=clamp(S.pitch+dy*k*.8,-1.4,1.4); }
     else { poke(); S.az+=dx*k; S.el=clamp(S.el+dy*k*.8,-1.45,1.45); const q=Math.max(.008,(e.timeStamp-(p[2]||e.timeStamp-16))/1000); p[2]=e.timeStamp; S.vAz=mix(S.vAz,clamp(dx*k/q,-2.5,2.5),.3); S.vEl=mix(S.vEl,clamp(dy*k*.8/q,-1.5,1.5),.3); } }
-  else if (!fall){ const [a,b]=[...pts.values()], d=Math.hypot(a[0]-b[0],a[1]-b[1]); if (pinch) S.tDist=clamp(S.tDist*pinch/d,6,60); pinch=d; poke(); } });
+  else if (!fall&&!world){ const [a,b]=[...pts.values()], d=Math.hypot(a[0]-b[0],a[1]-b[1]); if (pinch) S.tDist=clamp(S.tDist*pinch/d,6,60); pinch=d; poke(); } });
 for (const n of ['pointerup','pointercancel']) cv.addEventListener(n,e=>{ pts.delete(e.pointerId); pinch=0; });
-cv.addEventListener('wheel',e=>{ e.preventDefault(); if (!fall){ poke(); S.tDist=clamp(S.tDist*Math.exp(e.deltaY*.0011),6,60); } },{passive:false});
-cv.addEventListener('keydown',e=>{ const k={ArrowLeft:[-.7,0],ArrowRight:[.7,0],ArrowUp:[0,.5],ArrowDown:[0,-.5]}[e.key]; if (k){ e.preventDefault(); if (fall){ S.yaw+=k[0]*.12; S.pitch=clamp(S.pitch+k[1]*.2,-1.4,1.4); } else { poke(); S.vAz=k[0]; S.vEl=k[1]; } }
-  if (!fall&&(e.key==='+'||e.key==='='||e.key==='-')){ poke(); S.tDist=clamp(S.tDist*(e.key==='-'?1.12:.89),6,60); } });
+cv.addEventListener('wheel',e=>{ e.preventDefault(); if (!fall&&!world){ poke(); S.tDist=clamp(S.tDist*Math.exp(e.deltaY*.0011),6,60); } },{passive:false});
+cv.addEventListener('keydown',e=>{ const k={ArrowLeft:[-.7,0],ArrowRight:[.7,0],ArrowUp:[0,.5],ArrowDown:[0,-.5]}[e.key]; if (k){ e.preventDefault(); if (fall||world){ S.yaw+=k[0]*.12; S.pitch=clamp(S.pitch+k[1]*.2,-1.4,1.4); } else { poke(); S.vAz=k[0]; S.vEl=k[1]; } }
+  if (!fall&&!world&&(e.key==='+'||e.key==='='||e.key==='-')){ poke(); S.tDist=clamp(S.tDist*(e.key==='-'?1.12:.89),6,60); } });
 const sheets=[['tune','bTune'],['info','bInfo']];
 function closeSheets(){ for (const [s,b] of sheets){ $(s).hidden=true; $(b).setAttribute('aria-expanded','false'); } }
 for (const [s,b] of sheets) $(b).onclick=()=>{ const o=$(s).hidden; closeSheets(); $(s).hidden=!o; $(b).setAttribute('aria-expanded',o); };
@@ -355,11 +378,11 @@ function toggleSound(){ const b=$('bSnd'), on=b.getAttribute('aria-pressed')!=='
 function setMode(m){ S.mode=m; for (const b of $('mode').children) b.setAttribute('aria-pressed',+b.dataset.m===m); }
 function setErgo(v){ S.ergoOn=v; $('ergo').checked=v; }
 function setScope(v){ S.scopeOn=v; $('scope').checked=v; if (v) setMode(0); }
-$('bSnd').onclick=toggleSound; $('merge').onclick=startMerge; $('tour').onclick=startTour; $('bPic').onclick=savePhoto; $('stop').onclick=()=>endTour();
+$('bSnd').onclick=toggleSound; $('merge').onclick=startMerge; $('tour').onclick=startTour; $('bPic').onclick=savePhoto; $('stop').onclick=()=>{ if (tour) endTour(); else endWorld(); }; $('world').onclick=startWorld;
 $('ergo').onchange=e=>setErgo(e.target.checked); $('scope').onchange=e=>setScope(e.target.checked);
 $('mode').onclick=e=>{ const m=e.target.dataset.m; if (m===undefined) return; setScope(false); S.scope=0; setMode(+m); };
-addEventListener('keydown',e=>{ if (e.metaKey||e.ctrlKey||e.altKey||e.repeat||e.target.tagName==='INPUT'||busy) return; const k={t:'tour',f:'fall',s:'feed',m:'merge',p:'bPic'}[e.key.toLowerCase()];
-  if (k&&!fall&&!tour&&!$(k).disabled) $(k).click(); if (e.key==='Escape'&&tour) endTour(); });
+addEventListener('keydown',e=>{ if (e.metaKey||e.ctrlKey||e.altKey||e.repeat||e.target.tagName==='INPUT'||busy) return; const k={t:'tour',f:'fall',s:'feed',m:'merge',w:'world',p:'bPic'}[e.key.toLowerCase()];
+  if (k&&!fall&&!tour&&!$(k).disabled) $(k).click(); if (e.key==='Escape'){ if (tour) endTour(); else endWorld(); } });
 const sync=()=>{ A=+$('spin').value; S.temp=+$('temp').value; S.rout=+$('disk').value; S.beam=$('beam').checked?1:0; S.jets=$('jets').checked?1:0;
   $('oS').textContent=Math.round(A*100)+'% of maximum'; $('oT').textContent=S.temp.toLocaleString()+' K'; $('oD').textContent=S.rout>1?S.rout+' M':'Off'; };
 for (const i of ['spin','temp','disk','beam','jets']) $(i).addEventListener('input',sync); sync();
@@ -372,6 +395,6 @@ const jobs=[()=>resize(),bakeNoise,...[0,1,2,3,4,5].map(i=>()=>bakeSky(i))]; let
     if (ji<jobs.length){ jobs[ji++](); $('lb').style.width=100*ji/jobs.length+'%'; return setTimeout(boot,16); }
     render();
   } catch(e){ console.error(e); return fail('The graphics driver refused the simulation: '+String(e.message).slice(0,140)); }
-  $('load').classList.add('off'); setTimeout(()=>{ try { bin(); } catch(e){} },window.ERGO_TEST?0:1500); window.ERGO={bin,startMerge,startTour,endMerge,photo,setErgo,setScope,setSpin,get merge(){return merge},get tour(){return tour},S,render,advance,feed,startFall,resize,hud,get fall(){return fall},get steps(){return lastSteps}}; if (!window.ERGO_TEST) requestAnimationFrame(t=>{ last=t; loop(t); });
+  $('load').classList.add('off'); setTimeout(()=>{ built(bin); built(seaP); },window.ERGO_TEST?0:1500); window.ERGO={bin,seaP,startWorld,endWorld,get world(){return world},startMerge,startTour,endMerge,photo,setErgo,setScope,setSpin,get merge(){return merge},get tour(){return tour},S,render,advance,feed,startFall,resize,hud,get fall(){return fall},get steps(){return lastSteps}}; if (!window.ERGO_TEST) requestAnimationFrame(t=>{ last=t; loop(t); });
 })();
 })();

@@ -116,6 +116,14 @@ float shift(vec3 x, vec3 v, vec3 p, float pt){
   float e=-(pt+dot(v,p))/sqrt(max(n,.004));
   return n<.004||e<.12?0.05:min(1./e,6.); }
 
+#ifdef SEA
+/* An ocean world. Camera frame: x right, y up, z towards the horizon, in metres. */
+uniform mat3 uView; uniform vec4 uSwell; uniform float uSeaT,uEye; uniform vec3 uGlow;
+float swell(float z){ float d=(z-uSwell.x)/uSwell.z; return uSwell.y*exp(-d*d*(d<0.?2.2:.8)); }
+float sea(vec2 p){ float h=swell(p.y+30.*sin(p.x*.0021+1.)+p.x*.12), t=uSeaT;
+  h+=1.5*sin(p.y*.045+p.x*.013+t*.75)+1.0*sin(p.y*.071-p.x*.041+t*.95+1.3)+.55*sin(p.x*.13+p.y*.09+t*1.3);
+  return h+.34*sin(p.y*.27-p.x*.17+t*1.8)+.2*sin(p.x*.41+p.y*.33+t*2.3+.7); }
+#endif
 vec3 heat(float g){ float s=log2(g)*1.35; vec3 c=mix(vec3(.93),s>0.?vec3(.03,.22,1.):vec3(1.,.05,.01),clamp(abs(s)*1.3,0.,1.));
   float b=abs(fract(s*5.)-.5); return c*(.55+.45*smoothstep(.02,.10,b)); }
 
@@ -123,7 +131,8 @@ void medium(vec3 x, vec3 p, float pt, float hd, out vec3 em, out float sig){
   em=vec3(0); sig=0.;
   float R2=dot(x.xz,x.xz), rd=sqrt(max(R2-uA*uA,.01));
   float edge=smoothstep(uRin*.93,uRin*1.22,rd)*(1.-smoothstep(uRout*.5,uRout,rd))*uDisk;
-  if(edge>.001){
+  float v=x.y/hd;
+  if(edge>.001 && abs(v)<2.1){
     float om=1./(pow(rd,1.5)+uA), ph=atan(x.z,x.x)/(2.*PI), T=64.;
     float a0=fract(uTime/T), a1=fract(uTime/T+.5), w=abs(2.*a0-1.);
     float k0=floor(uTime/T), k1=floor(uTime/T+.5), s=om*T/(2.*PI), yy=x.y/hd*.10, lr=rd*.105;
@@ -135,7 +144,7 @@ void medium(vec3 x, vec3 p, float pt, float hd, out vec3 em, out float sig){
     float m=n.x*.48+d.x*.34+e.x*.18, fil=n.y*.36+d.y*.34+e.y*.30;
     float den=pow(smoothstep(.33,.66,m),1.7)*2.3+.03;
     den*=.10+3.4*pow(fil,3.4);
-    float v=x.y/hd; den*=exp(-v*v*1.4)*edge;
+    den*=exp(-v*v*1.4)*edge;
     float pr=pow(uRin/rd,.75)*pow(max(1.-sqrt(uRin*.90/max(rd,uRin*.901)),0.),.25)/.488;
     float g=shift(x,om*vec3(-x.z,0,x.x),p,pt);
     if(uMode==1) em=heat(g)*.55;
@@ -177,7 +186,7 @@ vec3 jet(vec3 x, vec3 p, float pt){
   float sheath=exp(-pow((u-.66)/.17,2.)), spine=exp(-u*u*30.);
   float fil=pow(n.g*.55+m.g*.45,4.)*7.5, knot=.45+1.5*smoothstep(.42,.68,n.r);
   float I=(sheath*fil+spine*(.35+.9*m.r))*knot*(1.-smoothstep(.8,1.,u));
-  I*=smoothstep(1.2,3.6,Y)*exp(-Y/15.)*2.6/(w*w+.5);
+  I*=smoothstep(1.4,6.5,Y)*exp(-Y/17.)*1.25*2.6/(w*w+.5);
   vec3 v=normalize(vec3(x.x*.3*w/(Y+1.),x.y,x.z*.3*w/(Y+1.))+.22*vec3(-x.z,0,x.x)/(R+.3)*Y);
   float r=length(x), f=2./r; v*=.88*max(1.-f,0.)/(1.+f); // no faster than light can climb out
   float g=shift(x,v,p,pt); if(uMode==1) return heat(g)*I*.6;
@@ -225,6 +234,27 @@ vec3 sky(vec3 d,float g){
 void main(){
   vec2 s=((gl_FragCoord.xy+uJit)/uRes*2.-1.)*uTan;
   vec3 n=normalize(vec3(s,1));
+#ifdef SEA
+  n=normalize(uView*n); vec3 n0=n; float wt=-1., wy=0., foam=0., fres=1.; vec3 body=vec3(0);
+  { float top=uSwell.y+4., t=n.y>0.&&uEye>top?-1.:.5, last=.5; 
+    if(t>0.) for(int i=0;i<90;i++){ vec3 q=vec3(0,uEye,0)+n*t; float g=q.y-sea(q.xz);
+      if(g<.002*t){ float a=last,b=t; for(int k=0;k<5;k++){ float m=.5*(a+b); vec3 w=vec3(0,uEye,0)+n*m; if(w.y<sea(w.xz)) b=m; else a=m; } wt=b; break; }
+      last=t; t+=max(g*.55,.012*t+.1); if(t>9000.||(n.y>0.&&q.y>top)) break; }
+    if(wt<0. && n.y<0.) wt=9000.;
+    if(wt>0.){ vec3 q=vec3(0,uEye,0)+n*wt; wy=q.y; float e=.25+wt*.004;
+      vec2 gr=vec2(sea(q.xz+vec2(e,0))-sea(q.xz-vec2(e,0)),sea(q.xz+vec2(0,e))-sea(q.xz-vec2(0,e)))/(2.*e);
+      float lod=1./(1.+wt*.006);
+      vec2 r1=textureLod(tNoise,vec3(q.xz*.021+uSeaT*vec2(.006,.011),uSeaT*.02),0.).rg, r2=textureLod(tNoise,vec3(q.zx*.083-uSeaT*vec2(.013,.009),uSeaT*.035+.4),0.).rg;
+      gr+=((r1-.5)*1.1+(r2-.5)*.75)*lod;
+      vec2 hs=vec2(h13(vec3(gl_FragCoord.xy,mod(uFrame,64.)*3.)),h13(vec3(gl_FragCoord.yx,mod(uFrame,64.)*5.+9.)))-.5; gr+=hs*.16*(1.-lod);
+      vec3 N=normalize(vec3(-gr.x,1,-gr.y)); float c=max(-dot(n,N),.02);
+      fres=.03+.97*pow(1.-c,5.); fres=mix(fres,min(fres,.72),smoothstep(300.,3000.,wt));
+      float crest=smoothstep(.55,1.,swell(q.z+30.*sin(q.x*.0021+1.)+q.x*.12)/max(uSwell.y,1.))*smoothstep(20.,70.,uSwell.y);
+      foam=smoothstep(.56,.74,r1.g*.6+r2.g*.4+crest*.16)*(.10+.7*crest)*lod;
+      float thin=smoothstep(0.,1.,max(gr.y,0.)*1.6);
+      body=uGlow*(vec3(.006,.030,.036)*(1.+thin*3.5)+vec3(.05,.13,.12)*thin*crest);
+      n=reflect(n,N); n.y=abs(n.y)+.004; n=normalize(n); } }
+#endif
   vec4 P=uE0-n.x*uE1-n.y*uE2-n.z*uE3;
   vec3 x=uCam,p=P.xyz,dx,dp,dx2,dp2; float pt=P.w,r,r1,dt;
   vec3 col=vec3(0); float T=1.; int i=0; bool out_=false;
@@ -270,7 +300,19 @@ void main(){
   }
   Jx=dFdx(dir); Jy=dFdy(dir); jA=dot(Jx,Jx); jB=dot(Jx,Jy); jC=dot(Jy,Jy); jD=max(jA*jC-jB*jB,1e-18);
   jMag=clamp(uPix*uPix/sqrt(jD),0.,7.);
+#ifdef SEA
+  if(wt>0.) jMag*=.12;
+#endif
   if(out_ && pt<0.) col+=T*sky(dir,1./max(-pt,.02));
+#ifdef SEA
+  { /* thin cloud, sea haze, and glow scattered from the disk */
+    float up=max(n.y,0.); vec2 cu=n.xz/(up+.07)*.055; vec2 k0=textureLod(tNoise,vec3(cu+uSeaT*.0011,.2),0.).rg, k1=textureLod(tNoise,vec3(cu*2.7-uSeaT*.0016,.6),0.).rg;
+    float cl=smoothstep(.47,.72,k0.r*.68+k1.r*.32)*smoothstep(.0,.05,up)*(1.-smoothstep(.28,.8,up)*.6), tow=pow(max(dot(n,normalize(vec3(0,.26,1))),0.),5.);
+    col=col*(1.-cl*.72)+uGlow*cl*(.012+.10*tow)*(.5+k1.g);
+    float hz=exp(-up*13.); col=mix(col,uGlow*(.012+.085*tow),hz*.72);
+    if(wt>0.){ col=body+col*fres+uGlow*foam*.26; float f=1.-exp(-wt/3600.); vec3 h0=normalize(vec3(n0.x,.0,n0.z)); col=mix(col,uGlow*(.012+.085*pow(max(h0.z,0.),5.)),f*.85); }
+  }
+#endif
   if(any(isnan(col))||any(isinf(col))) col=vec3(0);
   o=vec4(min(col,vec3(60.)),float(i)/256.); }`;
 
