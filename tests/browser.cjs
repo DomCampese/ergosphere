@@ -1,0 +1,33 @@
+// Run with an available Playwright installation and Chromium; serve the repo on :3000.
+const {chromium}=require('playwright');
+const assert=require('node:assert/strict');
+const artifacts=process.env.ERGO_ARTIFACTS||'test-results';require('node:fs').mkdirSync(artifacts,{recursive:true});
+(async()=>{
+ const browser=await chromium.launch({executablePath:'/usr/bin/chromium',headless:true,args:['--no-sandbox','--disable-gpu','--enable-unsafe-swiftshader']});
+ const page=await browser.newPage({viewport:{width:1440,height:1000},acceptDownloads:true,reducedMotion:'reduce'});
+ page.setDefaultTimeout(180000);
+ const errors=[];page.on('pageerror',e=>errors.push(e.message));
+ await page.addInitScript(()=>{window.ERGO_TEST=true;window.ERGO_PX=16000;});
+ await page.goto('http://127.0.0.1:3000');
+ await page.waitForFunction(()=>window.ERGO,null,{timeout:180000}).catch(async e=>{console.log(await page.locator('#lt').textContent(),errors);throw e;});
+ await page.locator('#openLab').click();
+ await page.locator('#photonLab[open]').waitFor();
+ assert.equal(await page.locator('#rayOutcome').textContent(),'Escaped');
+ await page.getByRole('button',{name:'Capture',exact:true}).click();
+ assert.equal(await page.locator('#rayOutcome').textContent(),'Captured');
+ await page.getByRole('button',{name:'Knife edge',exact:true}).click();
+ await page.locator('#launchRay').click();
+ await page.waitForTimeout(800);
+ await page.screenshot({path:artifacts+'/photon-desktop.png'});
+ const download=page.waitForEvent('download');await page.locator('#saveRay').click();assert.match((await download).suggestedFilename(),/5.205.png/);
+ await page.keyboard.press('Escape');await page.waitForFunction(()=>document.activeElement.id==='openLab');assert.equal(await page.locator('#photonLab').evaluate(el=>el.open),false);
+ assert.equal(await page.evaluate(()=>document.activeElement.id),'openLab');
+ await page.goto('http://127.0.0.1:3000/#photon=4.600');await page.locator('#photonLab[open]').waitFor();assert.equal(await page.locator('#rayOutcome').textContent(),'Captured');
+ await page.setViewportSize({width:390,height:844});await page.screenshot({path:artifacts+'/photon-mobile.png'});
+ assert.ok(await page.locator('#photonLab').evaluate(el=>el.scrollWidth<=el.clientWidth));
+ await page.getByRole('button',{name:'Escape',exact:true}).click();assert.equal(await page.locator('#rayOutcome').textContent(),'Escaped');
+ await page.locator('#closeLab').click();await page.waitForFunction(()=>window.ERGO,null,{timeout:180000});
+ await page.locator('#bTune').click();await page.locator('#tune:not([hidden])').waitFor();
+ assert.deepEqual(errors,[]);console.log('PASS desktop/mobile, presets, export, deep links, Escape/focus restoration, main scene controls; no runtime errors');
+ await browser.close();
+})().catch(e=>{console.error(e);process.exit(1)});

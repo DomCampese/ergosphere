@@ -21,3 +21,21 @@ Drag to orbit, pinch or scroll to zoom, feed it a star, collide two, or fall in.
 Plain WebGL2 and JavaScript: no libraries, no build step. Open `index.html` to run it.
 
 `shaders.js` holds the GPU code and `main.js` the engine.
+
+## Photon Lab
+
+Open **Photon Lab** for a separate Schwarzschild light-scattering experiment.
+Tune the impact parameter, compare capture / knife-edge / escape presets, launch
+an animated photon, download its trajectory, or share a reproducible experiment:
+https://domcampese.github.io/ergosphere/#photon=5.205
+
+The coordinate diagram integrates `u″ + u = 3u²` with RK4 from infinity,
+where `u = 1/r`, `u(0) = 0`, and `u′(0) = 1/b`. The capture threshold is
+`b = 3√3 M`; the photon sphere is at `r = 3 M`. This non-spinning experiment
+is independent of the Kerr renderer. Animation speed is illustrative, and
+reduced-motion users see the complete path immediately. The simulator pauses
+while the modal is open. No new dependencies or build step.
+
+Validation: `node --test tests/photon-physics.test.cjs`. Browser integration:
+serve the repository on port 3000, then run `node tests/browser.cjs` with
+Playwright available and Chromium at `/usr/bin/chromium`.
