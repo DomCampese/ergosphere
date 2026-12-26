@@ -46,8 +46,11 @@ const tri = () => { gl.bindVertexArray(empty); gl.drawArrays(gl.TRIANGLES,0,3); 
 const P = { trace:prog(FULL_VS,TRACE_FS), noise:prog(FULL_VS,NOISE_FS), sky:prog(FULL_VS,SKY_FS), taa:prog(FULL_VS,TAA_FS), down:prog(FULL_VS,DOWN_FS),
   up:prog(FULL_VS,UP_FS), fin:prog(FULL_VS,FINAL_FS), sim:prog(SIM_VS,NULL_FS,'vS'), splat:prog(SPLAT_VS,SPLAT_FS) };
 
+/* The two-hole tracer is a second build of the same shader, compiled once the page is already running */
+let binProg=null; const bin=()=>binProg||(binProg=prog(FULL_VS,TRACE_FS.replace(HEAD,HEAD+'#define BIN\n')));
+
 /* ---------- baked textures ---------- */
-const NX=128, NY=128, NZ=32, SKY=coarse?512:1024;
+const NX=256, NY=256, NZ=32, SKY=coarse?512:1024;
 const tNoise = gl.createTexture(), tSky = gl.createTexture(), bakeF = gl.createFramebuffer();
 gl.bindTexture(gl.TEXTURE_3D,tNoise); gl.texStorage3D(gl.TEXTURE_3D,1,gl.RGBA8,NX,NY,NZ);
 gl.texParameteri(gl.TEXTURE_3D,gl.TEXTURE_MIN_FILTER,gl.LINEAR); gl.texParameteri(gl.TEXTURE_3D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
@@ -92,7 +95,8 @@ function feed(){
   for (let i=0;i<50;i++){ const m=(lo+hi)/2, k=m*dot3(l,rh)+be*dot3(l,ph)+1; (m*m+be*be-f*k*k>0)?lo=m:hi=m; }
   const p=rh.map((q,i)=>lo*q+be*ph[i]), d=new Float32Array(NP*4);
   for (let i=0;i<NP;i++){ const q=Math.sqrt(-Math.log(1-Math.random()*.97))*.6, t=Math.random()*TAU;
-    d.set([x[0]+q*Math.cos(t),x[2]+q*Math.sin(t),p[0],p[2]],i*4); }
+    const k=1+.010*(Math.random()+Math.random()+Math.random()-1.5); // the spread in energy that tides give the gas
+    d.set([x[0]+q*Math.cos(t),x[2]+q*Math.sin(t),p[0]*k,p[2]*k],i*4); }
   gl.bindBuffer(gl.ARRAY_BUFFER,buf[cur]); gl.bufferSubData(gl.ARRAY_BUFFER,0,d); gl.bindBuffer(gl.ARRAY_BUFFER,null); starAge=0; S.rise=(S.el<0?-1:1)*Math.max(Math.abs(S.el),.5); S.intro=99; S.tDist=Math.max(S.tDist,25);
 }
 function simulate(dt){
@@ -107,26 +111,88 @@ function simulate(dt){
 
 /* ---------- state ---------- */
 const HOME={dist:25,el:.155};
-const S={az:.6,el:.62,dist:58,vAz:0,vEl:0,tDist:HOME.dist,time:300,mode:0,temp:5600,rout:17,beam:1,intro:0,touched:-99,yaw:0,pitch:0,fade:1,white:0};
-let fall=null, frameN=0, clock=0, W=0, Hh=0, scale=1, px=0, rt=[], bloom=[], lastSteps=0, fps=60, slow=0, quick=0, still=0, prevKey='';
+const S={az:.6,el:.62,dist:58,vAz:0,vEl:0,tDist:HOME.dist,time:300,mode:0,temp:4600,rout:17,beam:1,intro:0,touched:-99,yaw:0,pitch:0,fade:1,jets:1,jet:1,ergo:0,ergoOn:false,scope:0,scopeOn:false,cav:0};
+let fall=null, merge=null, tour=null, busy=false, frameN=0, clock=0, W=0, Hh=0, scale=1, px=0, rt=[], bloom=[], lastSteps=0, fps=60, slow=0, quick=0, still=0, prevKey='';
 
 function resize(){
+  if (busy) return;
   const dpr=Math.min(devicePixelRatio||1,coarse?3:2), w=Math.max(1,Math.round(innerWidth*dpr)), h=Math.max(1,Math.round(innerHeight*dpr));
   if (cv.width!==w||cv.height!==h){ cv.width=w; cv.height=h; }
   const s=Math.min(1,Math.sqrt(px/(w*h))), nw=Math.max(16,Math.round(w*s)), nh=Math.max(16,Math.round(h*s));
-  if (nw===W&&nh===Hh) return; W=nw; Hh=nh; scale=s;
-  rt.forEach(drop); bloom.forEach(drop); rt=[tex(W,Hh,gl.NEAREST),tex(W,Hh),tex(W,Hh)]; bloom=[];
+  if (nw===W&&nh===Hh) return; scale=s; allocate(nw,nh);
+}
+function allocate(nw,nh){
+  W=nw; Hh=nh; rt.forEach(drop); bloom.forEach(drop); rt=[tex(W,Hh,gl.NEAREST),tex(W,Hh),tex(W,Hh)]; bloom=[];
   let a=W,b=Hh; for (let i=0;i<7&&Math.min(a,b)>7;i++){ a=Math.max(2,a>>1); b=Math.max(2,b>>1); bloom.push(tex(a,b)); }
   still=0;
 }
 px = window.ERGO_PX || (coarse?480e3:850e3); const pxMax=coarse?1.2e6:2.4e6, pxMin=110e3;
 addEventListener('resize',resize);
 
+/* ---------- two black holes ----------
+   Total mass 1, split 36:29 like GW150914. The orbit shrinks by Peters' formula for energy lost to
+   gravitational waves. At contact it hands over to an exponential ringdown at the final hole's own
+   frequency (0.527/M) and damping time (12.3 M). Final spin 0.67. */
+const M1=36/65, M2=29/65, FINAL=.67, QNM=.527, DAMP=12.3, WN=50;
+function setSpin(v){ $('spin').value=v; sync(); }
+function startMerge(){
+  if (merge||fall||!binReady()) return; closeSheets(); starAge=-1; S.rise=0; S.intro=99; S.fade=0; S.vAz=S.vEl=0; setMode(0); setScope(false); setErgo(false);
+  S.dist=S.tDist=36; S.el=.42; setSpin(0);
+  merge={d:8.6,ph:0,om:0,t:0,tm:-1,amp:0,hist:[],acc:0,cav:13,wave:[],stage:0}; for (let i=0;i<WN*2+4;i++) merge.hist.push([0,0]);
+  document.body.classList.add('merging'); say('Two black holes, 36 and 29 times the mass of the Sun, locked in orbit.',6000);
+}
+function stepMerge(dt){
+  const m=merge, slow=ease(clamp((m.d-2.2)/3.5,0,1)), rate=mix(7.5,21,slow)*(m.tm<0?1:mix(1,1.7,clamp((m.t-m.tm)/50,0,1)));
+  let T=dt*rate; S.time+=T*.8; m.rate=rate; const n=Math.max(1,Math.ceil(T/.1)), h=T/n;
+  for (let i=0;i<n;i++){
+    m.t+=h; m.om=Math.min(Math.pow(m.d,-1.5),QNM/2);
+    m.d-=h*Math.min(12.8*M1*M2/(m.d**3), .17*m.d); m.ph+=m.om*h;
+    if (m.tm<0&&m.d<1.9){ m.tm=m.t; m.peak=1/m.d; buzz(); }
+    m.amp=m.tm<0?1/m.d:m.peak*Math.exp(-(m.t-m.tm)/DAMP);
+    m.amp*=Math.min(1,m.t/30); m.acc+=h;
+    if (m.acc>=.5){ m.acc-=.5; m.hist.push([m.amp*Math.cos(2*m.ph),m.amp*Math.sin(2*m.ph)]); if (m.hist.length>400) m.hist.splice(0,200); }
+  }
+  A=FINAL*(1-ease(clamp((m.d-.05)/1.7,0,1))); m.cav+=(Math.max(isco(FINAL),1.62*m.d)-m.cav)*(1-Math.exp(-T*(m.tm<0?.05:.022)));
+  m.wave.push(m.amp*Math.cos(2*m.ph)); if (m.wave.length>2400) m.wave.shift();
+  if (m.stage===0&&m.d<6.6){ m.stage=1; say('Their orbit shakes space itself. The waves carry energy away, so they spiral in.',5600); }
+  if (m.stage===1&&m.d<3.6){ m.stage=2; say('Closer. Faster.',2200); }
+  if (m.stage===2&&m.tm>0&&m.t-m.tm>9){ m.stage=3; say('One black hole. About three Suns of mass left as pure gravitational waves.',6500); }
+  if (m.tm>0&&m.t-m.tm>95) endMerge();
+}
+function endMerge(){ if (!merge) return; S.cav=merge.cav; merge=null; setSpin(FINAL); S.jet=0; document.body.classList.remove('merging'); still=0; }
+const binReady=()=>{ try { return bin().done(); } catch(e){ return false; } };
+const waveArr=new Float32Array(WN*2);
+function waves(){ const h=merge.hist, n=h.length-1; for (let i=0;i<WN;i++){ const q=h[Math.max(0,n-2*i)]; waveArr[2*i]=q[0]; waveArr[2*i+1]=q[1]; } return waveArr; }
+function drawWave(){ const c=$('wave'), g=c.getContext('2d'), w=c.width, h=c.height, d=merge.wave; g.clearRect(0,0,w,h);
+  g.strokeStyle='rgba(255,226,196,.2)'; g.lineWidth=1; g.beginPath(); g.moveTo(0,h/2); g.lineTo(w,h/2); g.stroke();
+  g.strokeStyle='#ffb566'; g.lineWidth=2.5; g.lineJoin='round'; g.beginPath(); const N=Math.max(700,d.length); d.forEach((v,i)=>g.lineTo(i/N*w,h/2-v*h*.82)); g.stroke(); }
+
+/* ---------- the film ---------- */
+const SHOTS=[
+ {d:9, a:{az:.5,el:1.2,dist:27}, b:{az:.75,el:1.16,dist:26}, on(){ S.scope=1; setScope(true); }, say:'In 2019, a telescope the size of the Earth photographed a black hole. It looked something like this.'},
+ {d:10,b:{az:1.3,el:.17,dist:24}, on(){ setScope(false); }, say:'This is the same kind of thing with the blur taken away.'},
+ {d:11,b:{az:2.5,el:.075,dist:14.5}, say:'No video, no images. Every pixel is a ray of light, traced through Einstein’s equations.'},
+ {d:11,b:{az:3.2,el:.55,dist:8.5}, on(){ setErgo(true); }, say:'The blue mesh is the ergosphere. Inside it, space is dragged round so fast that nothing can stand still.'},
+ {d:9, b:{az:3.9,el:.30,dist:46}, on(){ setErgo(false); }, say:'That spin is a power source. It can drive jets at close to the speed of light.'},
+ {d:21,b:{az:4.5,el:.62,dist:25}, on(){ feed(); S.rise=0; }, say:'Now a star wanders too close.'},
+ {d:0, on(){ startMerge(); if (!merge) next(); }, wait:()=>!merge},
+ {d:7, b:{az:5.3,el:.26,dist:24}, say:'There is one thing left to try.'},
+ {d:1e9,on(){ endTour(true); startFall(); }}];
+function startTour(){ if (fall||tour||busy) return; if (merge) endMerge(); closeSheets(); starAge=-1; S.intro=99; S.vAz=S.vEl=S.rise=0; S.cav=0; setMode(0); setErgo(false);
+  setSpin(.9); $('disk').value=17; $('jets').checked=$('beam').checked=true; $('temp').value=4600; sync(); S.jet=1; S.fade=0;
+  tour={i:-1,t:0}; document.body.classList.add('film'); if (!(snd&&snd.on)) toggleSound(); next(); }
+function next(){ if (!tour) return; const T=tour; T.i++; T.t=0; const s=SHOTS[T.i]; if (s.a){ S.az=s.a.az; S.el=s.a.el; S.dist=s.a.dist; }
+  if (s.on) s.on(); if (tour!==T||SHOTS[T.i]!==s) return; T.from={az:S.az,el:S.el,dist:S.dist}; if (s.say) say(s.say,Math.min(s.d-1.2,8)*1000); }
+function endTour(quiet){ if (!tour) return; tour=null; document.body.classList.remove('film'); S.tDist=clamp(S.dist,6,60); S.touched=clock; if (!quiet){ setScope(false); setErgo(false); say('You have the controls.',2600); } }
+function stepTour(dt){ const s=SHOTS[tour.i]; tour.t+=dt; if (s.wait){ S.az+=dt*.035; S.dist=S.tDist=mix(S.dist,27,1-Math.exp(-dt*.07)); if (s.wait()) next(); return; }
+  const f=tour.from, k=ease(clamp(tour.t/s.d,0,1)); if (s.b){ S.az=mix(f.az,s.b.az+Math.round((f.az-s.b.az)/TAU)*TAU,k); S.el=mix(f.el,s.b.el,k); S.dist=S.tDist=f.dist*Math.pow(s.b.dist/f.dist,k); }
+  if (tour.t>=s.d) next(); }
+
 /* ---------- falling ---------- */
 const say = (t,ms=5200) => { const e=$('say'); e.textContent=t; e.classList.add('on'); clearTimeout(say.t); say.t=setTimeout(()=>e.classList.remove('on'),ms); };
 function orbitPos(){ const c=Math.cos(S.el); return [S.dist*c*Math.cos(S.az),S.dist*Math.sin(S.el),S.dist*c*Math.sin(S.az)]; }
 function startFall(){
-  closeSheets(); if (fall) return; S.intro=99; const el=Math.abs(S.el); if (el<.13) S.el=(S.el<0?-1:1)*.13;
+  closeSheets(); if (fall||busy) return; if (merge) endMerge(); setScope(false); S.scope=0; S.intro=99; const el=Math.abs(S.el); if (el<.13) S.el=(S.el<0?-1:1)*.13;
   const x=orbitPos(), {f,l}=metric(x), q=Math.sqrt(f)/(1+Math.sqrt(f));
   fall={x,p:l.map(c=>-q*c),t:0,tau:0,stage:0}; S.yaw=S.pitch=0;
   document.body.classList.add('falling'); document.body.classList.remove('idle'); $('hTl').textContent='Elapsed, your clock';
@@ -147,7 +213,7 @@ function stepFall(dt){
 function finish(){ const sec=fall.tau*4.925e-6*1e7; fall.over=true; $('say').classList.remove('on');
   $('endT').textContent=`Around a black hole of 10 million Suns, that fall would last ${sec<120?Math.round(sec)+' seconds':(sec/60).toFixed(0)+' minutes'} on your own watch. Someone far away would never see you cross.`;
   $('end').hidden=false; $('back').focus(); }
-function reset(){ fall=null; S.fade=0; S.dist=58; S.el=.5; S.tDist=HOME.dist; S.intro=0; S.touched=-99; $('end').hidden=true; document.body.classList.remove('falling'); $('hTl').textContent='Your clock'; still=0; }
+function reset(){ fall=null; setErgo(false); S.fade=0; S.dist=58; S.el=.5; S.tDist=HOME.dist; S.intro=0; S.touched=-99; $('end').hidden=true; document.body.classList.remove('falling'); $('hTl').textContent='Your clock'; still=0; }
 
 /* ---------- frame ---------- */
 function camera(){
@@ -160,71 +226,115 @@ function camera(){
   let R=unit(cross(F,[0,1,0])), U=cross(R,F);
   if (fall){ const c=Math.cos(S.yaw),s=Math.sin(S.yaw), F1=F.map((q,i)=>q*c+R[i]*s); R=R.map((q,i)=>q*c-F[i]*s); const d=Math.cos(S.pitch),e=Math.sin(S.pitch); F=F1.map((q,i)=>q*d+U[i]*e); U=U.map((q,i)=>q*d-F1[i]*e); }
   const c=Math.cos(roll),s=Math.sin(roll), R2=R.map((q,i)=>q*c+U[i]*s), U2=U.map((q,i)=>q*c-R[i]*s);
-  return {x,e:frame(x,u,R2,U2,F),tan:[ty*asp,ty],r:metric(x).r};
+  let sx=1; if (merge){ const h=merge.hist, q=h[Math.max(0,h.length-1-2*Math.round(S.dist))]; sx+=.035*(q[0]*Math.cos(2*S.az)+q[1]*Math.sin(2*S.az)); } // the passing wave stretches the view one way and squeezes it the other
+  return {x,e:frame(x,u,R2,U2,F),tan:[ty*asp*sx,ty/sx],ty,r:metric(x).r};
 }
 const halton=(i,b)=>{ let f=1,r=0; while(i>0){ f/=b; r+=f*(i%b); i=Math.floor(i/b); } return r; };
-function render(){
-  const cam=camera(), rh=horizon(A), key=cam.x.map(c=>c.toFixed(3)).join()+S.yaw.toFixed(3)+S.pitch.toFixed(3);
-  still=key===prevKey?still+1:0; prevKey=key; frameN++;
-  const j=frameN%16+1, moving=still<2;
+/* uniforms for one traced frame of any size */
+function trace(cam,w,h,j,n){
+  const rh=horizon(A), P0=merge?bin():P.trace;
   bind(0,tNoise,gl.TEXTURE_3D); bind(1,tSky,gl.TEXTURE_CUBE_MAP); bind(2,tStream.t);
-  to(rt[0]); const far=Math.max(42,cam.r*1.15);
-  P.trace.use().set({uRes:[W,Hh],uTan:cam.tan,uJit:[halton(j,2)-.5,halton(j,3)-.5],uCam:cam.x,uE0:cam.e[0],uE1:cam.e[1],uE2:cam.e[2],uE3:cam.e[3],
-    uA:A,uRh:rh,uRin:isco(A),uRout:Math.max(S.rout,isco(A)+1),uDisk:S.rout>1?1:0,uTemp:S.temp/1000,uTime:S.time,uK:coarse?.105:.085,uFar:far,uPix:2*cam.tan[1]/Hh,uFrame:frameN,
-    uInside:cam.r<rh*1.02?1:0,uBeam:S.beam,uStream:starAge<0?0:clamp((95-starAge)/25,0,1),uSteps:coarse?170:230,uMode:S.mode,tNoise:0,tSky:1,tStream:2}); tri();
-  const cu=rt[1+frameN%2], hi=rt[1+(frameN+1)%2];
-  bind(0,rt[0].t); bind(1,hi.t); to(cu); P.taa.use().set({tCur:0,tHist:1,uMix:frameN<3?1:moving?.34:.14,uSoft:moving?.0:.35}); tri();
-  P.down.use(); let src=cu; bind(0,src.t);
-  bloom.forEach((b,i)=>{ to(b); bind(0,src.t); P.down.set({t:0,uFirst:i?0:1}); tri(); src=b; });
-  if (frameN%45===20){ const px4=new Float32Array(src.w*src.h*4); to(src); gl.readPixels(0,0,src.w,src.h,gl.RGBA,gl.FLOAT,px4); let s=0; for(let i=3;i<px4.length;i+=4) s+=px4[i]; lastSteps=s/(px4.length/4)*256; }
+  const rin=merge?merge.cav:Math.max(isco(A),S.cav), rout=merge?Math.max(S.rout,23.5):Math.max(S.rout,rin+1,Math.min(23.5,S.cav*1.8)), g=S.scope>.02&&S.mode===0?3:S.mode;
+  P0.use().set({uRes:[w,h],uTan:cam.tan,uJit:[halton(j,2)-.5,halton(j,3)-.5],uCam:cam.x,uE0:cam.e[0],uE1:cam.e[1],uE2:cam.e[2],uE3:cam.e[3],
+    uA:A,uRh:merge?1:rh,uRin:rin,uRout:rout,uDisk:S.rout>1?1:0,uTemp:S.temp/1000*(merge?.84:1),uTime:S.time,uK:coarse?.105:.085,uFar:Math.max(42,cam.r*1.15),uPix:2*cam.ty/h,uFrame:n,
+    uInside:!merge&&cam.r<rh*1.02?1:0,uBeam:S.beam,uStream:starAge<0?0:clamp((95-starAge)/25,0,1),uSteps:merge?(coarse?200:270):coarse?170:230,uMode:g,tNoise:0,tSky:1,tStream:2,
+    uJet:merge?0:S.jet*(A*A/.81)*clamp(1-3*S.scope,0,1)*(1+(starAge>14?1.6*ease(clamp((starAge-14)/8,0,1))*clamp((80-starAge)/40,0,1):0)),uErgo:S.ergo,uRadio:S.scope});
+  if (merge){ const m=merge, c=Math.cos(m.ph)*m.d, z=Math.sin(m.ph)*m.d;
+    P0.set({uB0:[c*M2,0,z*M2,M1],uB1:[-c*M1,0,-z*M1,M2],uMini:S.rout>1?Math.max(.01,Math.min(3.1,.46*m.d))*clamp((m.d-1)/1.2,0,1):0,uOm:m.om,uGW:.16,'uW[0]':waves()}); }
+}
+function blur(src,scope){
+  P.down.use(); bloom.forEach((b,i)=>{ to(b); bind(0,src.t); P.down.set({t:0,uFirst:i||scope?0:1}); tri(); src=b; });
+  if (scope) return;
   gl.enable(gl.BLEND); gl.blendFunc(gl.ONE,gl.ONE); P.up.use();
   for (let i=bloom.length-1;i>0;i--){ to(bloom[i-1]); bind(0,bloom[i].t); P.up.set({t:0,uGain:.85}); tri(); }
   gl.disable(gl.BLEND);
-  to(null); bind(0,cu.t); bind(1,bloom[0].t); bind(2,bloom[bloom.length-1].t); P.fin.use().set({tC:0,tB:1,tE:2,uAuto:fall?ease(clamp(fall.t/5,0,1)):0,uBloom:S.mode?.02:.055,uFade:S.fade,uTime:clock%10,uWhite:S.white}); tri();
+}
+function present(cu,cam){ const sc=S.scope>.001;
+  to(null); bind(0,cu.t); bind(1,bloom[sc?Math.min(2,bloom.length-1):0].t); bind(2,bloom[bloom.length-1].t);
+  P.fin.use().set({tC:0,tB:1,tE:2,uAuto:fall?ease(clamp(fall.t/5,0,1)):0,uBloom:sc||S.mode?.02:.055,uFade:S.fade,uTime:clock%10,
+    uScope:S.scope,uSig:1.3/(cam.r*2*cam.ty),uAsp:cv.width/cv.height}); tri(); }
+function render(){
+  const cam=camera(), key=cam.x.map(c=>c.toFixed(3)).join()+S.yaw.toFixed(3)+S.pitch.toFixed(3);
+  still=key===prevKey?still+1:0; prevKey=key; frameN++;
+  const moving=still<2; to(rt[0]); trace(cam,W,Hh,frameN%16+1,frameN); tri();
+  const cu=rt[1+frameN%2], hi=rt[1+(frameN+1)%2];
+  bind(0,rt[0].t); bind(1,hi.t); to(cu); P.taa.use().set({tCur:0,tHist:1,uMix:frameN<3?1:merge?.5:moving?.34:.16,uSoft:moving||merge?.0:.35}); tri();
+  blur(cu,S.scope>.001);
+  if (frameN%45===20){ const src=bloom[bloom.length-1], n=src.w*src.h, px4=new Float32Array(n*4); to(src); gl.readPixels(0,0,src.w,src.h,gl.RGBA,gl.FLOAT,px4); let t=0; for(let i=3;i<px4.length;i+=4) t+=px4[i]; lastSteps=t/n*256; }
+  present(cu,cam);
   return cam;
 }
+
+/* ---------- stills: many jittered samples per pixel, drawn in tiles so the driver never times out ---------- */
+async function photo(long=coarse?2560:3840,N=24){
+  if (busy||fall) return null; busy=true; const keep=[W,Hh,cv.width,cv.height], b=$('bPic'); b.disabled=true;
+  try {
+    const cam=camera(), k=long/Math.max(cv.width,cv.height), w=Math.round(cv.width*k), h=Math.round(cv.height*k);
+    rt.forEach(drop); bloom.forEach(drop); rt=[]; allocate(w,h);
+    const tile=coarse?256:512; let last=performance.now(); gl.enable(gl.SCISSOR_TEST);
+    for (let n=0;n<N;n++){
+      for (let y=0;y<h;y+=tile) for (let x=0;x<w;x+=tile){ to(rt[0]); gl.scissor(x,y,tile,tile); trace(cam,w,h,n+1,n+1); tri(); gl.flush();
+        if (performance.now()-last>30){ $('dev').textContent='Developing '+Math.round(100*(n+(y*w+x*tile)/(w*h))/N)+'%'; await new Promise(r=>setTimeout(r,0)); last=performance.now(); } }
+      gl.disable(gl.SCISSOR_TEST); to(rt[1+n%2]); bind(0,rt[0].t); bind(1,rt[1+(n+1)%2].t); P.taa.use().set({tCur:0,tHist:1,uMix:1/(n+1),uSoft:1e3}); tri(); gl.enable(gl.SCISSOR_TEST);
+      gl.readPixels(0,0,1,1,gl.RGBA,gl.FLOAT,new Float32Array(4)); // wait for the chip, so work never piles up
+    }
+    gl.disable(gl.SCISSOR_TEST); const cu=rt[1+(N-1)%2]; blur(cu,S.scope>.001); cv.width=w; cv.height=h; present(cu,cam);
+    return await new Promise(r=>cv.toBlob(r,'image/png'));
+  } catch(e){ console.error(e); return null; }
+  finally { gl.disable(gl.SCISSOR_TEST); cv.width=keep[2]; cv.height=keep[3]; rt.forEach(drop); bloom.forEach(drop); rt=[]; allocate(keep[0],keep[1]); frameN=0; $('dev').textContent=''; b.disabled=false; busy=false; }
+}
+async function savePhoto(){ closeSheets(); if (tour) endTour(true); document.body.classList.add('developing'); const f=await photo(); document.body.classList.remove('developing');
+  if (!f) return say('That picture did not work. This device may be short of graphics memory.'); const a=document.createElement('a'); a.href=URL.createObjectURL(f); a.download='ergosphere.png'; a.click(); setTimeout(()=>URL.revokeObjectURL(a.href),2e4); say('Saved.',1800); }
 const fmt=n=>n>=1e9?(n/1e9).toFixed(1)+' billion/s':n>=1e6?Math.round(n/1e6)+' million/s':'–';
 let hudT=0;
-function hud(cam){ if (clock-hudT<.12) return; hudT=clock; const f=metric(cam.x).f;
+function hud(cam){ if (merge) drawWave(); if (clock-hudT<.12) return; hudT=clock;
+  if (merge){ $('hS').textContent=merge.d>.6?(merge.d*96).toFixed(0)+' km':'merged'; $('hF').textContent=Math.round(2*merge.om*497)+' Hz'; } const f=metric(cam.x).f;
   $('hR').textContent=cam.r.toFixed(cam.r<10?2:1)+' M'; $('hN').textContent=lastSteps?fmt(lastSteps*W*Hh*fps):'–';
   $('hT').textContent=fall?fall.tau.toFixed(1)+' M':(100*Math.sqrt(1-f)).toFixed(1)+'% speed'; }
 function advance(dt){
-  clock+=dt; S.time+=dt*5.5;
+  clock+=dt; if (!merge) S.time+=dt*5.5;
+  const near=(k,to,q)=>{ S[k]+=(to-S[k])*(1-Math.exp(-dt*q)); if (Math.abs(S[k]-to)<.002) S[k]=to; };
+  near('jet',S.jets,.7); near('ergo',S.ergoOn?1:0,2.2); if (S.scopeOn) S.scope=Math.min(1,S.scope+dt*.6); else S.scope=Math.max(0,S.scope-dt*.28);
+  if (S.cav){ S.cav*=Math.exp(-dt*.12); if (S.cav<isco(A)) S.cav=0; }
+  if (merge){ stepMerge(dt); }
   if (fall){ if (!fall.over) stepFall(dt); }
   else {
-    const idle=clock-S.touched; if (S.intro<6) S.intro+=dt;
+    if (tour) stepTour(dt); if (fall) return;
+    const idle=tour?0:clock-S.touched; if (S.intro<6) S.intro+=dt;
     if (S.fade<1) S.fade=Math.min(1,S.fade+dt*.7);
     S.dist+= (S.tDist-S.dist)*(1-Math.exp(-dt*(idle>50||S.intro<6?.95:7)));
-    if (idle>50&&S.intro<6) S.el+=(HOME.el-S.el)*(1-Math.exp(-dt*.95));
+    if (!tour&&idle>50&&S.intro<6) S.el+=(HOME.el-S.el)*(1-Math.exp(-dt*.95));
     if (!calm&&idle>4) S.az+=dt*.022*Math.min(1,(idle-4)/3);
     if (S.rise){ S.el+=(S.rise-S.el)*(1-Math.exp(-dt*1.1)); if (Math.abs(S.rise-S.el)<.01) S.rise=0; }
     S.az+=S.vAz*dt; S.el=clamp(S.el+S.vEl*dt,-1.45,1.45); const k=Math.exp(-dt*3.2); S.vAz*=k; S.vEl*=k; if (Math.abs(S.vAz)+Math.abs(S.vEl)<1e-3) S.vAz=S.vEl=0;
   }
   if (starAge>=0){ starAge+=dt; simulate(dt*5.5); if (starAge>95) starAge=-1; }
-  $('feed').disabled=starAge>=0&&starAge<20;
-  document.body.classList.toggle('idle',!fall&&clock-lastUI>14&&$('tune').hidden&&$('info').hidden);
+  $('feed').disabled=!!merge||(starAge>=0&&starAge<20); $('merge').disabled=!!merge||!binReady();
+  document.body.classList.toggle('idle',!fall&&!tour&&clock-lastUI>14&&$('tune').hidden&&$('info').hidden);
 }
 let lastUI=0, last=0;
 function tune(raw){ fps=mix(fps,1/raw,.06); if (window.ERGO_PX||clock<2.5) return;
   if (raw>.036){ slow++; quick=0; } else if (raw<.0195){ quick++; slow=Math.max(0,slow-1); } else quick=0;
   if (slow>16&&px>pxMin){ px=Math.max(pxMin,px*.72); tune.cap=px*1.15; slow=0; resize(); }
   else if (quick>110&&px<Math.min(pxMax,tune.cap||1e9)){ px=Math.min(pxMax,px*1.25); quick=0; resize(); } }
-function loop(t){ requestAnimationFrame(loop); const raw=(t-last)/1000; last=t; if (raw>0&&raw<.5) tune(raw); const dt=clamp(raw,0,.05); if (fall&&fall.over) return; advance(dt); hud(render()); audio(); }
+function loop(t){ requestAnimationFrame(loop); const raw=(t-last)/1000; last=t; if (raw>0&&raw<.5) tune(raw); const dt=clamp(raw,0,.05); if (busy||(fall&&fall.over)) return; advance(dt); hud(render()); audio(); }
 
 /* ---------- sound: synthesised rumble ---------- */
 let ac=null, snd=null;
 function sound(on){ if (on&&!ac){ ac=new (window.AudioContext||window.webkitAudioContext)(); const out=ac.createGain(), lp=ac.createBiquadFilter(); out.gain.value=0; lp.type='lowpass'; lp.frequency.value=220; lp.Q.value=3; lp.connect(out); out.connect(ac.destination);
     const os=[36.7,55,55.35,82.5,110.4,164.8].map((f,i)=>{ const o=ac.createOscillator(), g=ac.createGain(); o.type=i<3?'sawtooth':'triangle'; o.frequency.value=f; g.gain.value=.16/(1+i*.4); o.connect(g).connect(lp); o.start(); return [o,f]; });
     const nb=ac.createBuffer(1,ac.sampleRate*4,ac.sampleRate), d=nb.getChannelData(0); let b=0; for (let i=0;i<d.length;i++){ b=.985*b+(Math.random()*2-1)*.05; d[i]=b; }
-    const n=ac.createBufferSource(), ng=ac.createGain(); n.buffer=nb; n.loop=true; ng.gain.value=.9; n.connect(ng).connect(lp); n.start(); snd={out,lp,os}; }
-  if (ac){ ac.resume(); snd.on=on; snd.out.gain.setTargetAtTime(on?.5:0,ac.currentTime,.5); } }
-function audio(){ if (!snd||!snd.on) return; const r=fall?metric(fall.x).r:S.dist, t=ac.currentTime; snd.lp.frequency.setTargetAtTime(clamp(4200/(r+3),110,1500)+40*Math.sin(clock*.6),t,.2);
+    const n=ac.createBufferSource(), ng=ac.createGain(); n.buffer=nb; n.loop=true; ng.gain.value=.9; n.connect(ng).connect(lp); n.start();
+    const cg=ac.createGain(), c1=ac.createOscillator(), c2=ac.createOscillator(), c3=ac.createGain(); cg.gain.value=0; c2.type='triangle'; c3.gain.value=.35; c1.connect(cg); c2.connect(c3).connect(cg); cg.connect(ac.destination); c1.start(); c2.start(); snd={out,lp,os,cg,c1,c2}; }
+  if (ac){ ac.resume(); snd.on=on; snd.out.gain.setTargetAtTime(on?.5:0,ac.currentTime,.5); if (!on) snd.cg.gain.setTargetAtTime(0,ac.currentTime,.1); } }
+function audio(){ if (!snd||!snd.on) return; { const t=ac.currentTime, f=merge?2*merge.om*497:40; // the true pitch for 65 Suns; the orbit on screen is slowed down
+    snd.cg.gain.setTargetAtTime(merge?clamp(merge.amp*.85,0,.42):0,t,.05); snd.c1.frequency.setTargetAtTime(f,t,.03); snd.c2.frequency.setTargetAtTime(f*2,t,.03); snd.out.gain.setTargetAtTime(merge?.16:.5,t,.6); } const r=fall?metric(fall.x).r:S.dist, t=ac.currentTime; snd.lp.frequency.setTargetAtTime(clamp(4200/(r+3),110,1500)+40*Math.sin(clock*.6),t,.2);
   const k=fall?clamp(1.18-.5/(r+.4),.55,1.2):1; snd.os.forEach(([o,f])=>o.frequency.setTargetAtTime(f*k,t,.3)); }
 const buzz=()=>{ try{ navigator.vibrate&&navigator.vibrate(60); }catch(e){} };
 
 /* ---------- input ---------- */
 const pts=new Map(); let pinch=0;
-const poke=()=>{ S.rise=0; S.touched=clock; lastUI=clock; if (S.intro<6){ S.intro=99; S.tDist=clamp(S.dist,9,60); } };
+const poke=()=>{ if (tour) endTour(); S.rise=0; S.touched=clock; lastUI=clock; if (S.intro<6){ S.intro=99; S.tDist=clamp(S.dist,9,60); } };
 addEventListener('pointermove',()=>{ lastUI=clock; }); addEventListener('pointerdown',()=>{ lastUI=clock; }); addEventListener('keydown',()=>{ lastUI=clock; });
 cv.addEventListener('pointerdown',e=>{ cv.setPointerCapture(e.pointerId); pts.set(e.pointerId,[e.clientX,e.clientY]); pinch=0; closeSheets(); if (!fall) poke(); S.vAz=S.vEl=0; });
 cv.addEventListener('pointermove',e=>{ const p=pts.get(e.pointerId); if (!p) return; const dx=e.clientX-p[0], dy=e.clientY-p[1]; p[0]=e.clientX; p[1]=e.clientY;
@@ -240,12 +350,19 @@ const sheets=[['tune','bTune'],['info','bInfo']];
 function closeSheets(){ for (const [s,b] of sheets){ $(s).hidden=true; $(b).setAttribute('aria-expanded','false'); } }
 for (const [s,b] of sheets) $(b).onclick=()=>{ const o=$(s).hidden; closeSheets(); $(s).hidden=!o; $(b).setAttribute('aria-expanded',o); };
 addEventListener('keydown',e=>{ if (e.key==='Escape') closeSheets(); });
-$('fall').onclick=startFall; $('back').onclick=reset; $('feed').onclick=()=>{ closeSheets(); feed(); say('A star, on its way to being shredded.'); };
-$('bSnd').onclick=e=>{ const b=e.currentTarget, on=b.getAttribute('aria-pressed')!=='true'; b.setAttribute('aria-pressed',on); sound(on); };
-$('mode').onclick=e=>{ const m=e.target.dataset.m; if (m===undefined) return; S.mode=+m; for (const b of $('mode').children) b.setAttribute('aria-pressed',b===e.target); };
-const sync=()=>{ A=+$('spin').value; S.temp=+$('temp').value; S.rout=+$('disk').value; S.beam=$('beam').checked?1:0;
+$('fall').onclick=startFall; $('back').onclick=reset; $('feed').onclick=()=>{ closeSheets(); if (merge) return; feed(); say('A star, on its way to being shredded.'); };
+function toggleSound(){ const b=$('bSnd'), on=b.getAttribute('aria-pressed')!=='true'; b.setAttribute('aria-pressed',on); try { sound(on); } catch(e){ b.setAttribute('aria-pressed',false); } }
+function setMode(m){ S.mode=m; for (const b of $('mode').children) b.setAttribute('aria-pressed',+b.dataset.m===m); }
+function setErgo(v){ S.ergoOn=v; $('ergo').checked=v; }
+function setScope(v){ S.scopeOn=v; $('scope').checked=v; if (v) setMode(0); }
+$('bSnd').onclick=toggleSound; $('merge').onclick=startMerge; $('tour').onclick=startTour; $('bPic').onclick=savePhoto; $('stop').onclick=()=>endTour();
+$('ergo').onchange=e=>setErgo(e.target.checked); $('scope').onchange=e=>setScope(e.target.checked);
+$('mode').onclick=e=>{ const m=e.target.dataset.m; if (m===undefined) return; setScope(false); S.scope=0; setMode(+m); };
+addEventListener('keydown',e=>{ if (e.metaKey||e.ctrlKey||e.altKey||e.repeat||e.target.tagName==='INPUT'||busy) return; const k={t:'tour',f:'fall',s:'feed',m:'merge',p:'bPic'}[e.key.toLowerCase()];
+  if (k&&!fall&&!tour&&!$(k).disabled) $(k).click(); if (e.key==='Escape'&&tour) endTour(); });
+const sync=()=>{ A=+$('spin').value; S.temp=+$('temp').value; S.rout=+$('disk').value; S.beam=$('beam').checked?1:0; S.jets=$('jets').checked?1:0;
   $('oS').textContent=Math.round(A*100)+'% of maximum'; $('oT').textContent=S.temp.toLocaleString()+' K'; $('oD').textContent=S.rout>1?S.rout+' M':'Off'; };
-for (const i of ['spin','temp','disk','beam']) $(i).addEventListener('input',sync); sync();
+for (const i of ['spin','temp','disk','beam','jets']) $(i).addEventListener('input',sync); sync();
 
 /* ---------- boot ---------- */
 const jobs=[()=>resize(),bakeNoise,...[0,1,2,3,4,5].map(i=>()=>bakeSky(i))]; let ji=0;
@@ -255,6 +372,6 @@ const jobs=[()=>resize(),bakeNoise,...[0,1,2,3,4,5].map(i=>()=>bakeSky(i))]; let
     if (ji<jobs.length){ jobs[ji++](); $('lb').style.width=100*ji/jobs.length+'%'; return setTimeout(boot,16); }
     render();
   } catch(e){ console.error(e); return fail('The graphics driver refused the simulation: '+String(e.message).slice(0,140)); }
-  $('load').classList.add('off'); window.ERGO={S,render,advance,feed,startFall,resize,hud,get fall(){return fall},get steps(){return lastSteps}}; if (!window.ERGO_TEST) requestAnimationFrame(t=>{ last=t; loop(t); });
+  $('load').classList.add('off'); setTimeout(()=>{ try { bin(); } catch(e){} },window.ERGO_TEST?0:1500); window.ERGO={bin,startMerge,startTour,endMerge,photo,setErgo,setScope,setSpin,get merge(){return merge},get tour(){return tour},S,render,advance,feed,startFall,resize,hud,get fall(){return fall},get steps(){return lastSteps}}; if (!window.ERGO_TEST) requestAnimationFrame(t=>{ last=t; loop(t); });
 })();
 })();

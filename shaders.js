@@ -9,10 +9,15 @@ precision highp float; precision highp int; precision highp sampler3D; precision
 const FULL_VS = HEAD + `out vec2 uv;
 void main(){ vec2 q=vec2((gl_VertexID<<1)&2, gl_VertexID&2); uv=q; gl_Position=vec4(q*2.-1.,0,1); }`;
 
-/* Hamilton's equations for H = 1/2 g^{uv} p_u p_v, with analytic gradients. */
+/* Hamilton's equations for H = 1/2 g^{uv} p_u p_v, with analytic gradients.
+   With BIN defined there are two holes, and their Kerr-Schild terms are added together. That is an
+   approximation while they are apart, and becomes the exact Kerr metric again once they coincide. */
 const GEO = `
 uniform float uA;
-void geo(vec3 x, vec3 p, float pt, out vec3 dx, out vec3 dp, out float r, out float dt){
+#ifdef BIN
+uniform vec4 uB0,uB1;
+#endif
+void hole(vec3 x, float m, vec3 p, float pt, inout vec3 dx, inout vec3 dp, inout float dt, out float r){
   float a=uA, a2=a*a, y2=x.y*x.y, b=dot(x,x)-a2;
   float r2=max(.5*(b+sqrt(b*b+4.*a2*y2)),1e-4); r=sqrt(r2);
   float iS=1./(r2*r2+a2*y2), q=1./(r2+a2), f=2.*r2*r*iS;
@@ -22,9 +27,16 @@ void geo(vec3 x, vec3 p, float pt, out vec3 dx, out vec3 dp, out float r, out fl
   vec3 gf=iS*(6.*r2*gr - f*(4.*r2*r*gr+vec3(0,2.*a2*x.y,0)));
   vec3 gL=vec3(q*(r*p.x-a*p.z), p.y/r, q*(a*p.x+r*p.z))
         + gr*(q*(x.x*p.x+x.z*p.z) - 2.*r*q*(l.x*p.x+l.z*p.z) - x.y*p.y/r2);
-  dx=p-f*L*l;
-  dp=.5*L*L*gf+f*L*gL;
-  dt=f*L-pt;
+  dx-=m*f*L*l; dp+=m*(.5*L*L*gf+f*L*gL); dt+=m*f*L;
+}
+void geo(vec3 x, vec3 p, float pt, out vec3 dx, out vec3 dp, out float r, out float dt){
+  dx=p; dp=vec3(0); dt=-pt;
+#ifdef BIN
+  float r0,r1; hole(x-uB0.xyz,uB0.w,p,pt,dx,dp,dt,r0); hole(x-uB1.xyz,uB1.w,p,pt,dx,dp,dt,r1);
+  r=min(r0/(2.*uB0.w),r1/(2.*uB1.w));
+#else
+  hole(x,1.,p,pt,dx,dp,dt,r);
+#endif
 }
 void metric(vec3 x, out float f, out vec3 l){
   float a=uA,a2=a*a,y2=x.y*x.y,b=dot(x,x)-a2;
@@ -48,7 +60,7 @@ float vn(vec3 p, vec3 n, float s){
   return v; }
 void main(){
   vec3 p=vec3(uv,uZ), n=vec3(4,4,2); float a=.5,s=0.,g=0.,w=0.;
-  for(int i=0;i<5;i++){ float v=vn(p*n,n,float(i)*17.3); s+=a*v; g+=a*(1.-abs(2.*v-1.)); w+=a; a*=.56; n*=2.; }
+  for(int i=0;i<6;i++){ float v=vn(p*n,n,float(i)*17.3); s+=a*v; g+=a*(1.-abs(2.*v-1.)); w+=a; a*=.56; n*=2.; }
   o=vec4(s/w,g/w,0,1); }`;
 
 /* Milky-way style background, baked once to a cube map */
@@ -78,7 +90,10 @@ void main(){
 const TRACE_FS = HEAD + GEO + HASH + `
 out vec4 o;
 uniform vec2 uRes,uTan,uJit; uniform vec3 uCam; uniform vec4 uE0,uE1,uE2,uE3;
-uniform float uRh,uRin,uRout,uTemp,uTime,uK,uFar,uPix,uFrame,uInside,uBeam,uDisk,uStream; uniform int uSteps,uMode;
+uniform float uRh,uRin,uRout,uTemp,uTime,uK,uFar,uPix,uFrame,uInside,uBeam,uDisk,uStream,uJet,uErgo,uMini,uOm,uGW,uRadio; uniform int uSteps,uMode;
+#ifdef BIN
+uniform vec2 uW[50];
+#endif
 uniform sampler3D tNoise; uniform samplerCube tSky; uniform sampler2D tStream;
 const float PI=3.14159265;
 
@@ -91,10 +106,15 @@ vec3 planck(float T){
 
 /* E_observed / E_emitted for matter moving with coordinate velocity v */
 float shift(vec3 x, vec3 v, vec3 p, float pt){
-  float f; vec3 l; metric(x,f,l); float b=1.+dot(l,v);
-  float n=1.-dot(v,v)-f*b*b;
+  float f; vec3 l;
+#ifdef BIN
+  metric(x-uB0.xyz,f,l); float b=1.+dot(l,v), n=1.-dot(v,v)-uB0.w*f*b*b;
+  metric(x-uB1.xyz,f,l); b=1.+dot(l,v); n-=uB1.w*f*b*b;
+#else
+  metric(x,f,l); float b=1.+dot(l,v), n=1.-dot(v,v)-f*b*b;
+#endif
   float e=-(pt+dot(v,p))/sqrt(max(n,.004));
-  return 1./max(e,.05); }
+  return n<.004||e<.12?0.05:min(1./e,6.); }
 
 vec3 heat(float g){ float s=log2(g)*1.35; vec3 c=mix(vec3(.93),s>0.?vec3(.03,.22,1.):vec3(1.,.05,.01),clamp(abs(s)*1.3,0.,1.));
   float b=abs(fract(s*5.)-.5); return c*(.55+.45*smoothstep(.02,.10,b)); }
@@ -111,35 +131,80 @@ void medium(vec3 x, vec3 p, float pt, float hd, out vec3 em, out float sig){
     vec2 n0=textureLod(tNoise,q0,0.).rg, n1=textureLod(tNoise,q1,0.).rg;
     vec2 n=mix(n0,n1,w);
     vec2 d=mix(textureLod(tNoise,q0*vec3(2,4.3,2)+.37,0.).rg,textureLod(tNoise,q1*vec3(2,4.3,2)+.37,0.).rg,w);
-    float m=n.x*.55+d.x*.45, fil=n.y*.5+d.y*.5;
-    float den=pow(smoothstep(.30,.70,m),1.8)*2.1+.035;
-    den*=.25+2.2*pow(fil,2.6);
+    vec2 e=mix(textureLod(tNoise,q0*vec3(5,13.7,3)+.71,0.).rg,textureLod(tNoise,q1*vec3(5,13.7,3)+.71,0.).rg,w);
+    float m=n.x*.48+d.x*.34+e.x*.18, fil=n.y*.36+d.y*.34+e.y*.30;
+    float den=pow(smoothstep(.33,.66,m),1.7)*2.3+.03;
+    den*=.10+3.4*pow(fil,3.4);
     float v=x.y/hd; den*=exp(-v*v*1.4)*edge;
     float pr=pow(uRin/rd,.75)*pow(max(1.-sqrt(uRin*.90/max(rd,uRin*.901)),0.),.25)/.488;
     float g=shift(x,om*vec3(-x.z,0,x.x),p,pt);
     if(uMode==1) em=heat(g)*.55;
     else { float gb=mix(1.,g,uBeam);
-      em=pow(planck(uTemp*pr*gb),vec3(1.45))*pow(pr,2.3)*pow(gb,3.)*(.12+1.5*den)*2.1; }
+      em=pow(planck(uTemp*pr*gb),vec3(1.7))*pow(pr,2.5)*pow(gb,3.)*(.05+1.75*den)*1.75;
+      /* radio glow hugs the hole, unlike the visible disk */
+      em=mix(em,vec3(.9)*pow(gb,2.)*pow(uRin/rd,2.6)*(.7+.3*den),uRadio); }
     sig=den*5.2/hd*.42; em*=sig;
   }
   if(uStream>.001 && R2<576.){
     vec4 s=textureLod(tStream,x.xz/48.+.5,0.);
     if(s.r>.002){
       vec3 v=vec3(s.g,0,s.b)/s.r; float hs=.42+.012*rd, vy=x.y/hs;
-      float den=s.r*exp(-vy*vy)*uStream, g=shift(x,v,p,pt), gb=mix(1.,g,uBeam), hot=7.5+34./(rd+1.);
-      vec3 e=uMode==1?heat(g)*.6:planck(hot*gb)*pow(gb,3.)*(3.4+22./rd);
-      float ss=min(den*1.7,9.); em+=e*ss; sig+=ss; }
+      float den=s.r*exp(-vy*vy)*uStream, g=shift(x,v,p,pt), gb=mix(1.,g,uBeam), hot=9.5+34./(rd+1.), nz=textureLod(tNoise,vec3(x.xz*.09,x.y*.2+uTime*.004),0.).g, th=min(s.r,3.);
+      vec3 e=uMode==1?heat(g)*.6:pow(planck(hot*gb),vec3(1.5))*pow(gb,3.)*(.35+4.5/rd)*(.07+.32*th)*(.15+3.4*nz*nz);
+      float ss=min(den*1.5,9.); em+=e*ss; sig+=ss; }
   }
+#ifdef BIN
+  /* gas captured by each hole */
+  for(int k=0;k<2;k++){ vec4 B=k==0?uB0:uB1; vec3 q=x-B.xyz; float R=length(q.xz), u=R/(2.*B.w);
+    if(R<uMini && u>.9){
+      float h2=.05*R+.035, z=q.y/h2, om=sqrt(B.w/(R*R*R))*.85, ph=atan(q.z,q.x)/(2.*PI);
+      vec2 n=textureLod(tNoise,vec3((ph-uTime*.05+log(R)*.35)*2.,R*.33+B.w*9.,.3),0.).rg;
+      float den=exp(-z*z*1.4)*smoothstep(.9,1.35,u)*(1.-smoothstep(uMini*.55,uMini,R))*(.25+5.*pow(n.g,3.));
+      vec3 v=om*vec3(-q.z,0,q.x)+uOm*vec3(-B.z,0,B.x);
+      float g=shift(x,v,p,pt), gb=mix(1.,g,uBeam), ss=den*7.;
+      em+=ss*(uMode==1?heat(g)*.6:pow(planck((8.5/sqrt(u))*gb),vec3(1.4))*pow(gb,3.)*3.2/u); sig+=ss; } }
+#endif
   if(sig>0.) em/=sig;
 }
 
+/* Jets: thin, hollow, helical. Brightness follows the square of the spin, as in Blandford-Znajek */
+float jetW(float Y){ return .30+.40*pow(Y,.62); }
+vec3 jet(vec3 x, vec3 p, float pt){
+  float Y=abs(x.y), R=length(x.xz), w=jetW(Y), u=R/w; if(u>1.||Y<1.) return vec3(0);
+  float sg=sign(x.y), ph=atan(x.z,x.x)/(2.*PI), z=Y-uTime*.72;
+  vec2 n=textureLod(tNoise,vec3(ph*2.-Y*.045+uTime*.012,z*.021,u*.35+sg*.2),0.).rg;
+  vec2 m=textureLod(tNoise,vec3(ph*2.-Y*.13+uTime*.02,z*.075+.3,u*.6),0.).rg;
+  float sheath=exp(-pow((u-.66)/.17,2.)), spine=exp(-u*u*30.);
+  float fil=pow(n.g*.55+m.g*.45,4.)*7.5, knot=.45+1.5*smoothstep(.42,.68,n.r);
+  float I=(sheath*fil+spine*(.35+.9*m.r))*knot*(1.-smoothstep(.8,1.,u));
+  I*=smoothstep(1.2,3.6,Y)*exp(-Y/15.)*2.6/(w*w+.5);
+  vec3 v=normalize(vec3(x.x*.3*w/(Y+1.),x.y,x.z*.3*w/(Y+1.))+.22*vec3(-x.z,0,x.x)/(R+.3)*Y);
+  float r=length(x), f=2./r; v*=.88*max(1.-f,0.)/(1.+f); // no faster than light can climb out
+  float g=shift(x,v,p,pt); if(uMode==1) return heat(g)*I*.6;
+  float gb=mix(1.,g,uBeam);
+  return mix(vec3(.20,.30,1.),vec3(.50,.70,1.),clamp(spine+I*.7,0.,1.))*I*pow(gb,2.)*1.05; }
+
+/* The ergosphere: the surface inside which nothing can stay still. Mesh turns with the horizon. */
+float ergoF(vec3 x, float r){ float c=x.y/r; return r-1.-sqrt(max(1.-uA*uA*c*c,0.)); }
+vec3 ergo(vec3 x, vec3 v, out float al){
+  float r=length(x), om=uA/(2.*uRh), th=acos(clamp(x.y/r,-1.,1.))/PI*14., ph=(atan(x.z,x.x)-om*uTime*.35)/PI*14.;
+  float sn=max(length(x.xz)/r,.12), a=abs(fract(th)-.5), b=abs(fract(ph)-.5)*sn;
+  float ln=smoothstep(.055,.0,min(.5-a,.5*sn-b)), fr=pow(1.-abs(dot(normalize(v),x/r)),2.5);
+  float pulse=.55+.45*sin(ph*PI/7.-th*.4);
+  al=(.10+.35*fr)*uErgo; return (vec3(.10,.55,1.)*(ln*(.5+.7*pulse)+fr*.28)+vec3(.004,.022,.05))*uErgo; }
+
+/* Stars are points, so gravity changes their brightness and position, never their shape.
+   J maps screen pixels to sky directions, and its area gives the magnification. */
+vec3 Jx,Jy; float jA,jB,jC,jD,jMag;
 vec3 stars(vec3 d,float N,float dens,float seed){
   vec3 q=d*N, id=floor(q), h=h33(id+seed); if(h.x>dens) return vec3(0);
   vec3 c=id+.5+(h33(id+seed+71.)-.5)*.55;
-  vec3 k=c/length(c); float e=length(d-k), s=max(uPix*.85,.00065);
-  float edge=abs(length(c)-N); if(edge>.5) return vec3(0);
-  float b=pow(h.y,7.)*34.+.9; float I=b*exp(-e*e/(s*s))*min(1.,pow(.00125/s,1.4));
-  return planck(mix(3.2,15.,h.z*h.z))*I; }
+  if(abs(length(c)-N)>.5) return vec3(0);
+  vec3 e=normalize(c)-d; float u=dot(e,Jx),v=dot(e,Jy);
+  vec2 k=vec2(jC*u-jB*v,jA*v-jB*u)/jD; float d2=dot(k,k);
+  float b=pow(h.y,11.)*40.+.5, s=.58+.5*smoothstep(14.,40.,b);
+  float I=b*(exp(-d2/(s*s))+.0025*b/(1.+d2*.35)*exp(-d2*.012));
+  return planck(mix(3.0,16.,h.z*h.z))*I*jMag; }
 
 vec3 sky(vec3 d,float g){
   if(uMode==2){
@@ -149,7 +214,9 @@ vec3 sky(vec3 d,float g){
     float ck=mod(floor(th)+floor(ph),2.); return c*(.35+.3*ck)+ln*vec3(1.1); }
   vec3 n=textureLod(tSky,d,0.).rgb; n*=n;
   float lum=dot(n,vec3(.33));
-  vec3 c=n*2.3+stars(d,38.,.13,0.)+stars(d,85.,.05+lum*1.6,13.)*.45;
+  vec3 c=n*2.1;
+  if(uMode==3) return c*.05;
+  c+=stars(d,30.,.055,0.)+stars(d,75.,.05+lum*1.2,13.)*.32+stars(d,170.,.08+lum*3.,29.)*.13;
   if(uMode==1) return c*.25;
   float s=clamp(log2(g),-2.,2.);
   c*=mix(vec3(1),s>0.?vec3(.62,.85,1.35):vec3(1.3,.75,.45),min(abs(s),1.));
@@ -161,9 +228,13 @@ void main(){
   vec4 P=uE0-n.x*uE1-n.y*uE2-n.z*uE3;
   vec3 x=uCam,p=P.xyz,dx,dp,dx2,dp2; float pt=P.w,r,r1,dt;
   vec3 col=vec3(0); float T=1.; int i=0; bool out_=false;
+  float eP=1.; vec3 xP=uCam; vec3 dir=vec3(0,1,0);
   float dz=h13(vec3(gl_FragCoord.xy,mod(uFrame,64.)*7.));
   for(;i<uSteps;i++){
     geo(x,p,pt,dx,dp,r,dt);
+#ifndef BIN
+    if(uErgo>.001){ float e=ergoF(x,r); if(r<uRh*1.02||dot(p,p)>2500.) e=min(e,-1e-4); if(i>0 && e*eP<0.){ float k=eP/(eP-e); float al; vec3 c=ergo(mix(xP,x,k),dx,al); col+=T*c; T*=1.-al; } eP=e; xP=x; }
+#endif
     float p2=dot(p,p);
     if((uInside<.5 && r<uRh*1.004) || r<.12 || p2>2500.) break;
     float h=uK*r*(1.+.014*r)/length(dx);
@@ -171,13 +242,23 @@ void main(){
     if(i==0) h*=.4+.6*dz;
     geo(x-.5*h*dx,p-.5*h*dp,pt,dx2,dp2,r1,dt);
     vec3 x1=x-h*dx2, p1=p-h*dp2;
+#ifdef BIN
+    /* gravitational waves: a retarded, rotating quadrupole nudges each ray (strength exaggerated) */
+    float R1=length(x1); if(R1<48. && R1>1.5){ int k=int(R1); float fr=fract(R1); vec2 W=mix(uW[k],uW[k+1],fr), dW=uW[k+1]-uW[k];
+      vec2 e=x1.xz/max(length(x1.xz),.2), c2=vec2(e.x*e.x-e.y*e.y,2.*e.x*e.y); float st=dot(x1.xz,x1.xz)/(R1*R1);
+      p1+=uGW*h*(.4+.6*st)*8./(R1+8.)*(x1/R1*dot(dW,c2)+vec3(-e.y,0,e.x)*2./R1*dot(W,vec2(-c2.y,c2.x))); }
+#else
+    if(uJet>.001 && uMode!=2){ vec3 s=x1-x; float k=clamp(-dot(x.xz,s.xz)/max(dot(s.xz,s.xz),1e-6),0.,1.); vec3 c=x+s*k;
+      if(length(c.xz)<jetW(max(abs(x.y),abs(x1.y))) && max(abs(x.y),abs(x1.y))>1.){ float L=length(s)/3.;
+        for(int j=0;j<3;j++){ float t=(float(j)+dz)/3.; col+=T*uJet*L*jet(x+s*t,mix(p,p1,t),pt); } } }
+#endif
     float R=min(length(x.xz),length(x1.xz));
     if(R<24. && uMode!=2){
-      float hd=.050*R+.05, Y=max(hd*2.,uStream>.001?.8:0.), dy=x1.y-x.y, t0=0.,t1=1.;
+      float hd=.036*R+.045, Y=max(hd*2.,uStream>.001?.8:0.), dy=x1.y-x.y, t0=0.,t1=1.;
       if(abs(dy)>1e-5){ float ta=(-Y-x.y)/dy,tb=(Y-x.y)/dy; t0=max(0.,min(ta,tb)); t1=min(1.,max(ta,tb)); }
       else if(abs(x.y)>Y) t1=-1.;
       if(t1>t0){
-        float ds=(t1-t0)*length(x1-x); int N=int(clamp(ds/(hd*.75)+1.,1.,6.)); float d=ds/float(N);
+        float ds=(t1-t0)*length(x1-x); int N=int(clamp(ds/(hd*.7)+1.,1.,7.)); float d=ds/float(N);
         for(int j=0;j<N;j++){ float t=mix(t0,t1,(float(j)+dz)/float(N)); vec3 em; float sg;
           medium(mix(x,x1,t),mix(p,p1,t),pt,hd,em,sg);
           float a=1.-exp(-sg*d); col+=T*em*a; T*=1.-a; }
@@ -185,9 +266,11 @@ void main(){
       }
     }
     x=x1;p=p1;
-    if(dot(x,x)>uFar*uFar && dot(x,dx2)<0.){ out_=true; break; }
+    if(dot(x,x)>uFar*uFar && dot(x,dx2)<0.){ out_=true; dir=normalize(-dx2); break; }
   }
-  if(out_ && pt<0.) col+=T*sky(normalize(-dx2),1./max(-pt,.02));
+  Jx=dFdx(dir); Jy=dFdy(dir); jA=dot(Jx,Jx); jB=dot(Jx,Jy); jC=dot(Jy,Jy); jD=max(jA*jC-jB*jB,1e-18);
+  jMag=clamp(uPix*uPix/sqrt(jD),0.,7.);
+  if(out_ && pt<0.) col+=T*sky(dir,1./max(-pt,.02));
   if(any(isnan(col))||any(isinf(col))) col=vec3(0);
   o=vec4(min(col,vec3(60.)),float(i)/256.); }`;
 
@@ -208,7 +291,7 @@ void main(){ vec2 e=1./vec2(textureSize(t,0)); vec3 s=textureLod(t,uv,0.).rgb*4.
   for(int y=-1;y<=1;y++)for(int x=-1;x<=1;x++) if(x!=0||y!=0) s+=textureLod(t,uv+vec2(x,y)*e,0.).rgb*((x==0||y==0)?2.:1.);
   o=vec4(s/16.*uGain,0); }`;
 
-const FINAL_FS = HEAD + `in vec2 uv; out vec4 o; uniform sampler2D tC,tB,tE; uniform float uAuto,uBloom,uFade,uTime,uWhite;
+const FINAL_FS = HEAD + `in vec2 uv; out vec4 o; uniform sampler2D tC,tB,tE; uniform float uAuto,uBloom,uFade,uTime,uScope,uSig,uAsp;
 vec3 aces(vec3 v){ v=mat3(.59719,.07600,.02840,.35458,.90834,.13383,.04823,.01566,.83777)*v;
   v=(v*(v+.0245786)-.000090537)/(v*(.983729*v+.4329510)+.238081);
   return clamp(mat3(1.60475,-.10208,-.00327,-.53108,1.10813,-.07276,-.07367,-.00605,1.07602)*v,0.,1.); }
@@ -220,8 +303,13 @@ void main(){ vec2 d=uv-.5; float q=dot(d,d); vec2 k=d*q*.006, e=1./vec2(textureS
   float lum=0.; for(int y=0;y<3;y++)for(int x=0;x<3;x++) lum+=dot(textureLod(tE,vec2(x,y)*.4+.1,0.).rgb,vec3(.3,.5,.2))/9.;
   c*=mix(1.,min(1.15,.17/(lum+.04)),uAuto);
   c*=1.-q*.85; c=aces(c*1.05); c=pow(c,vec3(1./2.2));
+  if(uScope>.001){ /* the same light, through a telescope as wide as the Earth */
+    float g=0.,w=0.; for(int i=0;i<64;i++){ float r=sqrt((float(i)+.5)/64.)*2.3,a=float(i)*2.39996; vec2 k=r*uSig*uScope*vec2(cos(a)/uAsp,sin(a));
+      float e=exp(-.5*r*r); vec3 s=textureLod(tB,uv+k,0.).rgb; g+=e*dot(s,vec3(.5,.35,.15)); w+=e; }
+    g=clamp(g/w/(lum*7.5+.01),0.,1.4); g=g/(1.+.25*g);
+    c=mix(c,clamp(vec3(2.*g,2.*g-.5,2.*g-1.),0.,1.),smoothstep(0.,.45,uScope)); }
   c+=(fract(sin(dot(gl_FragCoord.xy+fract(uTime)*91.,vec2(12.9898,78.233)))*43758.5453)-.5)*.018;
-  o=vec4(mix(c*uFade,vec3(1),uWhite),1); }`;
+  o=vec4(c*uFade,1); }`;
 
 /* A star's gas: every particle follows its own massive-particle geodesic (transform feedback) */
 const SIM_VS = HEAD + GEO + `

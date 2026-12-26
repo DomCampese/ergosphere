@@ -16,8 +16,8 @@
 *{box-sizing:border-box;min-width:0}
 html,body{height:100%;margin:0;background:#000;overflow:hidden;overscroll-behavior:none}
 body{color:var(--ink);font:16px/1.5 "IBM Plex Sans",system-ui,sans-serif;-webkit-text-size-adjust:100%}
-canvas{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:grab}
-canvas:active{cursor:grabbing}
+#c{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:grab}
+#c:active{cursor:grabbing}
 button,input{font:inherit;color:inherit}
 button{cursor:pointer;-webkit-tap-highlight-color:transparent}
 :focus-visible{outline:2px solid var(--hot);outline-offset:3px}
@@ -31,9 +31,10 @@ footer>*{pointer-events:auto}
 #hud{display:flex;gap:6px 22px;flex-wrap:wrap;margin:0;pointer-events:none;text-shadow:0 0 8px #000,0 0 3px #000;font-size:14px;color:var(--dim);font-variant-numeric:tabular-nums}
 #hud div{display:flex;gap:7px}#hud dt{margin:0}#hud dd{margin:0;color:var(--ink);font-weight:500}
 .bar{display:flex;gap:8px;align-items:center}
-.go{white-space:nowrap;flex:1 1 auto;max-width:210px;min-height:52px;border-radius:26px;border:1px solid var(--line);background:var(--panel);font-weight:600;padding:0 12px}
+.go{white-space:nowrap;flex:1 1 auto;max-width:190px;min-height:52px;border-radius:26px;border:1px solid var(--line);background:var(--panel);font-weight:600;padding:0 12px}
 .go.main{background:var(--hot);border-color:var(--hot);color:#1c0d02}
 .go:disabled{opacity:.45;cursor:default}
+.ics{display:flex;gap:8px}
 .ic{flex:none;width:46px;height:46px;border-radius:50%;border:1px solid var(--line);background:var(--panel);display:grid;place-items:center;padding:0}
 .ic svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 .ic[aria-pressed=true],.ic[aria-expanded=true]{color:var(--hot);border-color:var(--hot)}
@@ -58,7 +59,17 @@ body.falling .hide,body.idle .fade{opacity:0;pointer-events:none}body.falling .h
 #load{position:fixed;inset:0;z-index:5;background:#000;display:grid;place-content:center;justify-items:center;gap:16px;text-align:center;padding:24px;transition:opacity 1.2s}
 #load.off{opacity:0;pointer-events:none}
 #load i{display:block;width:180px;height:2px;background:#33261c}#load b{display:block;height:100%;width:0;background:var(--hot)}
-@media(min-width:760px){header{top:32px;left:36px}footer{left:36px;right:36px;bottom:32px}.sheet{left:36px;bottom:104px}.bar{max-width:640px}}
+@media(min-width:760px){header{top:32px;left:36px}footer{left:36px;right:36px;bottom:32px}.sheet{left:36px;bottom:104px}.bar{max-width:980px}}
+@media(max-width:759px){.bar{display:grid;grid-template-columns:1fr 1fr}.go{max-width:none;min-height:48px}.ics{grid-column:1/-1;justify-content:space-between}.sheet{bottom:calc(var(--b) + 200px);max-height:52vh}}
+#strain{display:none;width:min(320px,70vw);pointer-events:none;text-shadow:0 0 8px #000}#strain canvas{width:100%;display:block}
+#strain dl{display:flex;gap:20px;margin:0;font-size:14px;color:var(--dim);font-variant-numeric:tabular-nums}#strain dl div{display:flex;gap:7px}#strain dd{margin:0;color:var(--ink);font-weight:500}
+.merging #strain{display:block}.merging #hud,.film #hud{display:none}
+#stop{display:none;position:fixed;right:calc(var(--r) + 20px);bottom:calc(var(--b) + 24px);z-index:2;min-height:46px;padding:0 20px}.film #stop{display:block}
+.film .hide,.developing .ui{opacity:0;pointer-events:none}.film .hide *,.developing .ui *{pointer-events:none}
+body::before,body::after{content:'';position:fixed;left:0;right:0;height:0;background:#000;transition:height 1.2s;z-index:1;pointer-events:none}body::before{top:0}body::after{bottom:0}
+@media(min-aspect-ratio:1/1){.film::before,.film::after{height:8.5vh}}
+.film #strain{margin-bottom:9vh}.film #say{top:auto;bottom:calc(8.5vh + 34px);z-index:2}.film.merging #say{bottom:auto;top:15vh}
+#dev{position:fixed;inset:auto 0 12vh;text-align:center;margin:0;font-size:20px;font-variant-numeric:tabular-nums;text-shadow:0 0 10px #000}
 @media(max-height:460px){header p{display:none}.sheet{max-height:58vh}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 </style>
@@ -71,26 +82,35 @@ body.falling .hide,body.idle .fade{opacity:0;pointer-events:none}body.falling .h
  <h2>Controls</h2>
  <div class="seg" id="mode"><button data-m="0" aria-pressed="true">Natural</button><button data-m="1" aria-pressed="false">Redshift</button><button data-m="2" aria-pressed="false">Warped grid</button></div>
  <label class="row">Spin<output id="oS"></output><input id="spin" type="range" min="0" max="0.99" step="0.01" value="0.9"></label>
- <label class="row">Disk temperature<output id="oT"></output><input id="temp" type="range" min="2500" max="20000" step="100" value="5600"></label>
+ <label class="row">Disk temperature<output id="oT"></output><input id="temp" type="range" min="2500" max="20000" step="100" value="4600"></label>
  <label class="row">Disk size<output id="oD"></output><input id="disk" type="range" min="0" max="20" step="0.5" value="17"></label>
  <label class="chk"><input id="beam" type="checkbox" checked>Relativistic beaming: brighten the side racing toward you</label>
+ <label class="chk"><input id="jets" type="checkbox" checked>Jets, powered by spin</label>
+ <label class="chk"><input id="ergo" type="checkbox">Show the ergosphere</label>
+ <label class="chk"><input id="scope" type="checkbox">See it as the Event Horizon Telescope would</label>
 </section>
 <section class="sheet" id="info" hidden aria-label="How it works">
  <h2>What you are looking at</h2>
  <p>For each pixel, your graphics chip follows one ray of light backward through the Kerr metric, the 1963 solution for a rotating black hole. It solves Hamilton's equations at every step.</p>
  <p>The hoop above and below the shadow is the far side of the disk. Its light climbs over the hole and bends down to you.</p>
  <p>One side is brighter because that gas is racing toward you, at half the speed of light or more near the inner edge.</p>
+ <p>The blue mesh in Controls marks the ergosphere. Inside it, the hole's spin drags space round faster than light could fight it. The jets draw on that spin, so they fade if you slow the hole down. Their shape is modelled on real ones, not simulated.</p>
+ <p>Collide two, and a pair of holes spirals together on the schedule Einstein's equations give for energy lost to gravitational waves. The light bends around both at once, by adding their fields together. That is an approximation until they merge. The ripples are hugely exaggerated, the orbit is slowed about 150 times, and the sound is the true pitch for holes of 36 and 29 Suns.</p>
  <p>Feed it a star, and up to 50,000 bits of gas each fall along their own path. Tides pull them into a stream. The pull is real, but the drag that settles the gas is a simplification, and the star has no gravity of its own.</p>
  <p>Distances are in M, a unit equal to half the horizon radius of a hole that isn't spinning. For a hole of 10 million Suns, 1 M is about 15 million km.</p>
- <p>It is plain WebGL2 and JavaScript, with no libraries, images or video.</p>
+ <p>It is plain WebGL2 and JavaScript, with no libraries, images or video. Keys: T film, F fall, S star, M collide, P picture.</p>
 </section>
+<button class="go" id="stop">Take the controls</button><p id="dev" role="status"></p>
 <footer class="ui">
+ <div id="strain" aria-hidden="true"><canvas id="wave" width="640" height="150"></canvas><dl><div><dt>Separation</dt><dd id="hS"></dd></div><div><dt>Wave pitch</dt><dd id="hF"></dd></div></dl></div>
  <dl id="hud" class="fade"><div><dt>Distance</dt><dd id="hR">–</dd></div><div><dt id="hTl">Your clock</dt><dd id="hT">–</dd></div><div><dt>Ray steps</dt><dd id="hN">–</dd></div></dl>
  <div class="bar hide fade">
-  <button class="go main" id="fall">Fall in</button><button class="go" id="feed">Feed a star</button>
+  <button class="go main" id="tour">Play the film</button><button class="go" id="fall">Fall in</button><button class="go" id="feed">Feed a star</button><button class="go" id="merge">Collide two</button>
+  <span class="ics">
   <button class="ic" id="bTune" aria-label="Controls" aria-expanded="false"><svg viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg></button>
   <button class="ic" id="bSnd" aria-label="Sound" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M4 10v4h4l5 4V6L8 10zM17 9a4 4 0 0 1 0 6"/></svg></button>
   <button class="ic" id="bInfo" aria-label="How it works" aria-expanded="false"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8v.01"/></svg></button>
+  <button class="ic" id="bPic" aria-label="Save a 4K picture"><svg viewBox="0 0 24 24"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg></button></span>
  </div>
 </footer>
 <section id="end" hidden><h2>No way back</h2><p id="endT"></p><button class="go main" id="back">Start over</button></section>
